@@ -9102,8 +9102,13 @@ impl eframe::App for GridApp {
 			// "Küçült" içeride `ses_win`i kapatır; X ise `acik`ı.
 			self.ses_win = acik && self.ses_win;
 		}
-		if !video_loading && (self.pending_video.is_some() || self.video_file_transfer_pending()) {
-			self.video_loading_window(ui.ctx());
+		if !video_loading {
+			if self.pending_video.is_some() || self.video_file_transfer_pending() {
+				self.video_loading_window(ui.ctx());
+			} else {
+				self.translation_window(ui.ctx());
+				self.spelling_window(ui.ctx());
+			}
 		}
 	}
 }
