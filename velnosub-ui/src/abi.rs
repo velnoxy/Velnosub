@@ -2264,9 +2264,9 @@ impl GridApp {
 			ui.set_width(width);
 			ui.heading("Çeviri asistanı");
 			ui.label(format!("Satır {} / {} · Metin {} / {}", state.row + 1, self.rows.len(), state.block + 1, blocks.len()));
-			ui.strong("Kaynak");
+			ui.label(RichText::new("Kaynak").strong().color(ui.visuals().text_color()));
 			ScrollArea::vertical().max_height(90.0).show(ui, |ui| { ui.label(source); });
-			ui.strong("Çeviri");
+			ui.label(RichText::new("Çeviri").strong().color(ui.visuals().text_color()));
 			if ui.add(TextEdit::multiline(&mut draft).desired_width(width).hint_text("Çeviriyi yaz")).changed() {
 				if draft == source {
 					state.drafts.remove(&key);
@@ -8589,7 +8589,7 @@ impl GridApp {
 		let hedef = if mobil { 44.0 } else { 0.0 };
 		ui.vertical(|ev| {
 			let touch_editor = mobil.then(|| {
-				ev.strong("Altyazı metni");
+				ev.label(RichText::new("Altyazı metni").strong().color(ev.visuals().text_color()));
 				TextEdit::multiline(&mut metin)
 					.id_salt(("mobile-subtitle-text", i))
 					.desired_width(ev.available_width())
