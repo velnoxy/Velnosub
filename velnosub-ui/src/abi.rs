@@ -1481,7 +1481,52 @@ extern "C" {
 
 struct PendingVideo {
 	cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
-	result: std::sync::mpsc::Receiver<Result<(OpenedVideo, String), String>>,
+	result: std::sync::mpsc::Receiver<Result<ReadyVideo, String>>,
+}
+
+struct ReadyVideo {
+	opened: OpenedVideo,
+	path: String,
+	first_frame: egui::ColorImage,
+}
+
+fn video_loading_dialog(ctx: &egui::Context, title: &str, cancellable: bool) -> bool {
+	let response = egui::Modal::new(egui::Id::unique("video-loading")).show(ctx, |ui| {
+		let width = (ctx.content_rect().width() - 52.0).clamp(130.0, 300.0);
+		ui.set_width(width);
+		ui.heading(title);
+		ui.add_space(6.0);
+		let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 22.0), egui::Sense::hover());
+		let painter = ui.painter_at(rect);
+		let time = ui.input(|input| input.time);
+		let wave_phase = (time * 2.2).fract() as f32;
+		let accent = ui.visuals().selection.bg_fill;
+		let center = rect.center().y;
+		painter.line_segment(
+			[egui::pos2(rect.left() + 2.0, center), egui::pos2(rect.right() - 2.0, center)],
+			egui::Stroke::new(3.0, ui.visuals().widgets.inactive.bg_fill),
+		);
+		let head = (time / 1.55).fract() as f32 * 1.40 - 0.02;
+		let start = (head - 0.38).clamp(0.0, 1.0);
+		let end = head.clamp(0.0, 1.0);
+		if start < end {
+			let points = (0..=40).map(|index| {
+				let fraction = egui::lerp(start..=end, index as f32 / 40.0);
+				let x = egui::lerp(rect.left() + 2.0..=rect.right() - 2.0, fraction);
+				let phase = (x / 30.0 - wave_phase) * std::f32::consts::TAU;
+				egui::pos2(x, center + phase.sin() * 4.0)
+			}).collect();
+			painter.add(egui::Shape::line(points, egui::Stroke::new(3.0, accent)));
+		}
+		ui.add_space(6.0);
+		cancellable && ui.add(
+			egui::Button::new("İptal").min_size(egui::vec2(68.0, 44.0)),
+		).clicked()
+	});
+	ctx.request_repaint_after(std::time::Duration::from_millis(16));
+	// Clicking outside the window must not accidentally cancel an open.
+	response.inner || (cancellable && response.is_top_modal
+		&& ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)))
 }
 
 impl Drop for PendingVideo {
@@ -1697,15 +1742,12 @@ enum Duzen {
 	Masaustu,
 }
 
-/// Mobil düzenin alt sekmesi. Sekmeler yalnız gerçek içeriğe oyulur
-/// (boş sekme yok); Altyazı + Ayarlar her zaman var.
+/// Mobil çalışma alanının dört kalıcı sekmesi.
 #[derive(PartialEq, Clone, Copy)]
 enum Sekme {
 	Altyazi,
-	Video,
-	Ses,
-	Stil,
-	Form,
+	Zamanlama,
+	Dizgi,
 	Ayarlar,
 }
 
@@ -1922,7 +1964,7 @@ impl GridApp {
 			tarayici: Tarayici::yeni(),
 			stiller: Vec::new(),
 			dialog: None,
-			duzen: if cfg!(target_os = "android") { Duzen::Masaustu } else { Duzen::Otomatik },
+			duzen: Duzen::Otomatik,
 			zoom: 0.8,
 			ppp_base: None,
 			secili: None,
@@ -2218,10 +2260,14 @@ impl GridApp {
 		let mut apply = false;
 		let mut step = 0;
 		egui::Modal::new(egui::Id::new("translation")).show(ctx, |ui| {
+			let width = (ctx.content_rect().width() - 52.0).clamp(150.0, 460.0);
+			ui.set_width(width);
 			ui.heading("Çeviri asistanı");
 			ui.label(format!("Satır {} / {} · Metin {} / {}", state.row + 1, self.rows.len(), state.block + 1, blocks.len()));
-			ui.label(source);
-			if ui.add(TextEdit::multiline(&mut draft).hint_text("Çeviriyi yaz")).changed() {
+			ui.strong("Kaynak");
+			ScrollArea::vertical().max_height(90.0).show(ui, |ui| { ui.label(source); });
+			ui.strong("Çeviri");
+			if ui.add(TextEdit::multiline(&mut draft).desired_width(width).hint_text("Çeviriyi yaz")).changed() {
 				if draft == source {
 					state.drafts.remove(&key);
 				} else {
@@ -3193,6 +3239,7 @@ impl GridApp {
 			return;
 		}
 		let mut ap = self.tarayici.acik;
+		let mut selected = false;
 		egui::Window::new("Dosya seç")
 			.open(&mut ap)
 			.resizable(true)
@@ -3301,7 +3348,7 @@ impl GridApp {
 								SecimTur::Timecodes | SecimTur::Keyframes => self.load_video_metadata(&yolc, matches!(self.tarayici.tur, SecimTur::Timecodes)),
 								SecimTur::DictionaryRules | SecimTur::DictionaryWords => self.load_spelling_file(&yolc, matches!(self.tarayici.tur, SecimTur::DictionaryRules)),
 							}
-							self.tarayici.acik = false;
+							selected = true;
 						} else {
 							self.tarayici.hata = Some("önce listeden dosya seç".into());
 						}
@@ -3311,7 +3358,7 @@ impl GridApp {
 					}
 				});
 			});
-		self.tarayici.acik = ap;
+		self.tarayici.acik = ap && !selected;
 	}
 
 	fn diyaloglar(&mut self, ui: &mut egui::Ui) {
@@ -4205,6 +4252,9 @@ impl GridApp {
 			app.vm_as_ptr(), app.activity_as_ptr(), kind, path.as_ptr(), title.as_ptr(),
 		) };
 		if rc == 0 {
+			if matches!(belge, AndroidBelge::Ac(SecimTur::Video)) {
+				self.stop_timeline_playback();
+			}
 			self.android_belge = Some(belge);
 		} else {
 			self.note = "Android belge seçicisi açılamadı".into();
@@ -4219,6 +4269,7 @@ impl GridApp {
 		let mut buf = [0u8; 4096];
 		let status = unsafe { velnosub_abi_document_poll(buf.as_mut_ptr().cast(), buf.len()) };
 		if status == 0 {
+			if matches!(self.android_belge, Some(AndroidBelge::Ac(SecimTur::Video))) { return; }
 			egui::Modal::new(egui::Id::unique("android_belge")).show(ctx, |ui| {
 				ui.spinner();
 				ui.label("Dosya işlemi bekleniyor…");
@@ -4376,8 +4427,9 @@ impl GridApp {
 	}
 
 	/// P4.3: video kolu aç; bir kare ertelendi (ui'da doku kurulumu).
-	fn load_video(&mut self, mut opened: OpenedVideo, ender: &str) -> Result<(), String> {
-		let yolu = CString::new(ender).map_err(|e| e.to_string())?;
+	fn load_video(&mut self, ctx: &egui::Context, ready: ReadyVideo) -> Result<(), String> {
+		let ReadyVideo { mut opened, path: ender, first_frame } = ready;
+		let yolu = CString::new(ender.as_str()).map_err(|e| e.to_string())?;
 		let h = opened.0.take().expect("video handle");
 		let (w, hgt, fps, kareler) = match video_geom(h) {
 			Ok(geom) => geom,
@@ -4414,6 +4466,8 @@ impl GridApp {
 					.into_owned()
 			}
 		};
+		let texture = ctx.load_texture("video-first-frame", first_frame, egui::TextureOptions::default());
+		self.stop_timeline_playback();
 		if let Some(v) = self.video.take() {
 			unsafe { velnosub_abi_video_close(v.handle) };
 		}
@@ -4429,10 +4483,10 @@ impl GridApp {
 			external_keys: None,
 			frame: 0,
 			info: format!("fps:{fps:.3} {bilgi}"),
-			dok: None,
+			dok: Some(texture),
 			olcek_yuzdesi: None,
 			preview_ratio: None,
-			yol: ender.to_string(),
+			yol: ender,
 			akslar: Vec::new(),
 			oynat: false,
 			son_tik: None,
@@ -5892,12 +5946,12 @@ impl GridApp {
 		self.saf_stage(name, "txt", true, |path, _| std::fs::write(path, contents).map_err(|error| error.to_string()));
 	}
 
-	fn video_icerik(&mut self, ui: &mut egui::Ui, mobil: bool) {
-		self.video_metadata_menu(ui);
-		// P4.3: video şeridi — sanallaştırılmış grid'in üstünde; hata üstüne note
+	fn video_icerik(&mut self, ui: &mut egui::Ui, mobil: bool, compact: bool) {
+		if !compact {
+			self.video_metadata_menu(ui);
+			self.typeset_arac_cubugu(ui);
+		}
 		let mut v_hata: Option<String> = None;
-		// Task 10: typeset girişi/araç çubuğu — video ve seçili satır varsa
-		self.typeset_arac_cubugu(ui);
 		// P7.1: aegisub player penceresi (aktif satır) — v-blok ÖNCESİNDEN
 		// hesap (self ödünç çakışması yok)
 		let (_oyn_bas, oyn_son, oyn_d0, oyn_rate, oyn_toplam) =
@@ -5921,7 +5975,7 @@ impl GridApp {
 				geri = geri.min_size(egui::vec2(0.0, 44.0));
 				ileri = ileri.min_size(egui::vec2(0.0, 44.0));
 			}
-			ui.horizontal(|su| {
+			ui.horizontal_wrapped(|su| {
 				if su.add(geri).clicked() && v.frame > 0 {
 					v.frame -= 1;
 					if let Err(e) = v.cizim_cek(su.ctx()) {
@@ -5937,9 +5991,9 @@ impl GridApp {
 				// P6.4: oynat/dur tekili; ses hattı varsa bayrak COMBO ile
 				// v-blok sonrası berabence işlenir
 				let mut oynat = egui::Button::new(if v.oynat {
-					format!("{} dur", ikon::PAUSE)
+					format!("{} Durdur", ikon::PAUSE)
 				} else {
-					format!("{} oynat", ikon::PLAY)
+					format!("{} Satırı oynat", ikon::PLAY)
 				});
 				if mobil {
 					oynat = oynat.min_size(egui::vec2(0.0, 44.0));
@@ -5979,7 +6033,8 @@ impl GridApp {
 						oynat_istek = true;
 					}
 				}
-				for (label, forward) in [("Önceki ana kare", false), ("Sonraki ana kare", true)] {
+				for (label, forward) in [("Önceki ana kare", false), ("Sonraki ana kare", true)]
+					.into_iter().filter(|_| !compact) {
 					let index = v.keyframes().partition_point(|&frame| {
 						frame < v.frame || (forward && frame == v.frame)
 					});
@@ -6000,30 +6055,31 @@ impl GridApp {
 					v.frame + 1, v.kareler
 				)).weak());
 			});
-			ui.horizontal_wrapped(|controls| {
-				controls.label("Video ölçeği");
-				egui::ComboBox::from_id_salt("video-zoom")
-					.selected_text(v.olcek_yuzdesi.map_or_else(|| "Sığdır".into(), |percent| format!("%{percent}")))
-					.show_ui(controls, |choices| {
-						choices.selectable_value(&mut v.olcek_yuzdesi, None, "Sığdır");
-						for percent in [25, 50, 75, 100, 125, 150, 200] {
-							choices.selectable_value(&mut v.olcek_yuzdesi, Some(percent), format!("%{percent}"));
-						}
-					});
-				controls.label("En-boy oranı");
-				egui::ComboBox::from_id_salt("video-aspect")
-					.selected_text(v.preview_ratio.map_or_else(|| "Kaynak".into(), |ratio| format!("{ratio:.2}:1")))
-					.show_ui(controls, |choices| {
-						choices.selectable_value(&mut v.preview_ratio, None, "Kaynak");
-						for (label, ratio) in [("4:3", 4.0 / 3.0), ("16:9", 16.0 / 9.0), ("2.39:1", 2.39)] {
-							choices.selectable_value(&mut v.preview_ratio, Some(ratio), label);
-						}
-						if let Some(ratio) = v.preview_ratio.as_mut() {
-							choices.add(egui::DragValue::new(ratio).range(0.25..=4.0).speed(0.01).fixed_decimals(3));
-						}
-					});
-			});
-
+			if !compact {
+				ui.horizontal_wrapped(|controls| {
+					controls.label("Video ölçeği");
+					egui::ComboBox::from_id_salt("video-zoom")
+						.selected_text(v.olcek_yuzdesi.map_or_else(|| "Sığdır".into(), |percent| format!("%{percent}")))
+						.show_ui(controls, |choices| {
+							choices.selectable_value(&mut v.olcek_yuzdesi, None, "Sığdır");
+							for percent in [25, 50, 75, 100, 125, 150, 200] {
+								choices.selectable_value(&mut v.olcek_yuzdesi, Some(percent), format!("%{percent}"));
+							}
+						});
+					controls.label("En-boy oranı");
+					egui::ComboBox::from_id_salt("video-aspect")
+						.selected_text(v.preview_ratio.map_or_else(|| "Kaynak".into(), |ratio| format!("{ratio:.2}:1")))
+						.show_ui(controls, |choices| {
+							choices.selectable_value(&mut v.preview_ratio, None, "Kaynak");
+							for (label, ratio) in [("4:3", 4.0 / 3.0), ("16:9", 16.0 / 9.0), ("2.39:1", 2.39)] {
+								choices.selectable_value(&mut v.preview_ratio, Some(ratio), label);
+							}
+							if let Some(ratio) = v.preview_ratio.as_mut() {
+								choices.add(egui::DragValue::new(ratio).range(0.25..=4.0).speed(0.01).fixed_decimals(3));
+							}
+						});
+				});
+			}
 			// P6.4: oynatma tick — fps-timer; kare başına bir decode; cihaz
 			// yeterli hızda değilse adım kendiliğinden yavaşlar (gerçek
 			// senkron yok: kare süresine göre ilerletme)
@@ -6072,18 +6128,22 @@ impl GridApp {
 				video.kare_zamani(video.frame), video.olcek_yuzdesi, video.preview_ratio,
 			)))
 		{
-			let panel = [
-				ui.available_width().min(ui.clip_rect().width()).max(1.0),
-				(ui.clip_rect().bottom() - ui.cursor().min.y.max(ui.clip_rect().top()) - 28.0).max(72.0),
-			];
+			let available_height = ui.clip_rect().bottom() - ui.cursor().min.y.max(ui.clip_rect().top());
+			let height_limit = if compact {
+				(ui.clip_rect().height() * 0.24).min(available_height).max(1.0)
+			} else {
+				(available_height - 28.0).max(72.0)
+			};
+			let panel = [ui.available_width().min(ui.clip_rect().width()).max(1.0), height_limit];
 			let size = layout::video_frame_size(
-				[ratio.map_or(width as f32, |ratio| height as f32 * ratio), height as f32], panel, zoom, ui.ctx().pixels_per_point(),
+				[ratio.map_or(width as f32, |ratio| height as f32 * ratio), height as f32], panel, if compact { None } else { zoom }, ui.ctx().pixels_per_point(),
 			);
 			if let Some(handle) = self.handle {
 				self.oniz_cek(ui.ctx(), handle, width, height, ms);
 			}
+			let editing = !compact && self.typeset.is_some();
 			let scroll_source = egui::scroll_area::ScrollSource {
-				drag: if self.typeset.is_some() {
+				drag: if editing {
 					egui::scroll_area::DragScroll::Never
 				} else {
 					egui::scroll_area::DragScroll::Always
@@ -6096,8 +6156,14 @@ impl GridApp {
 				.max_height(panel[1])
 				.scroll_source(scroll_source)
 				.show(ui, |frame| {
-					let rect = frame.image((texture, egui::Vec2::from(size))).rect;
-					if self.typeset.is_some() {
+					let rect = frame.horizontal(|row| {
+						if compact {
+							row.spacing_mut().item_spacing.x = 0.0;
+							row.add_space((panel[0] - size[0]) * 0.5);
+						}
+						row.image((texture, egui::Vec2::from(size))).rect
+					}).inner;
+					if editing {
 						self.typeset_cek(frame, rect, width, height, ms);
 					} else if self.handle.is_some() && self.oniz.etki > 0 {
 						if let Some(overlay) = &self.oniz.dok {
@@ -6116,7 +6182,7 @@ impl GridApp {
 			}
 		}
 
-		if let Some(v) = self.video.as_ref() {
+		if let Some(v) = self.video.as_ref().filter(|_| !compact) {
 			ui.label(RichText::new(if v.oynat || v.coz_ms > 0 {
 				// P6.5: oynatma/decode kanıtı — kare ilerliyorsa görünür
 				format!("{} · oynatma: {} ms/kare", &v.info, v.coz_ms)
@@ -7823,7 +7889,6 @@ impl GridApp {
 		}
 		ui.label(
 			RichText::new(match self.duzen {
-				Duzen::Otomatik if cfg!(target_os = "android") => "seçili: klasik Aegisub",
 				Duzen::Otomatik => "seçili: otomatik (yatayda Aegisub, dikeyde mobil)",
 				Duzen::Mobil => "seçili: mobil UI",
 				Duzen::Masaustu => "seçili: masaüstü UI",
@@ -7924,87 +7989,141 @@ impl GridApp {
 		if !open { self.hotkey_capture = None; }
 	}
 
-	/// Mobil çerçeve: alt sekme çubuğu + tek bölme içerik. Sekmeler yalnız
-	/// yüklenen içeriğe oyulur; boş sekme yok.
 	fn mobil_cerceve(&mut self, ui: &mut egui::Ui) {
-		let mut etiketler: Vec<(Sekme, String)> = vec![(
-			Sekme::Altyazi,
-			format!("{}\nAltyazı", ikon::SUBTITLES),
-		)];
-		if self.video.is_some() {
-			etiketler.push((Sekme::Video, format!("{}\nVideo", ikon::VIDEO)));
-		}
-		if self.audio.is_some() {
-			etiketler.push((Sekme::Ses, format!("{}\nSes", ikon::AUDIO)));
-		}
-		if !self.stiller.is_empty() {
-			etiketler.push((Sekme::Stil, format!("{}\nStil", ikon::PALETTE)));
-		}
-		if self.dialog.is_some() {
-			etiketler.push((Sekme::Form, format!("{}\nForm", ikon::TUNE)));
-		}
-		etiketler.push((Sekme::Ayarlar, format!("{}\nAyarlar", ikon::SETTINGS)));
-		if !etiketler.iter().any(|(s, _)| *s == self.aktif) {
-			self.aktif = Sekme::Altyazi;
-		}
-		Panel::bottom("vtabs").show(ui, |su| {
-			su.add_space(6.0);
-			let adet = etiketler.len().max(1) as f32;
-			let bosluk = 4.0;
-			let gen = ((su.available_width() - bosluk * (adet - 1.0)) / adet)
-				.floor()
-				.max(48.0);
-			su.spacing_mut().item_spacing.x = bosluk;
-			su.horizontal_wrapped(|k| {
-				k.spacing_mut().button_padding = egui::vec2(2.0, 4.0);
-				for (s, ad) in &etiketler {
-					let metin_boyu = (gen * 0.24).clamp(11.5, 15.0);
-					if k.add(
-						egui::Button::new(RichText::new(ad).size(metin_boyu))
-							.min_size(egui::vec2(gen, 48.0))
-							.selected(self.aktif == *s),
-					).clicked() {
-						self.aktif = *s;
+		let sekmeler = [
+			(Sekme::Altyazi, ikon::SUBTITLES, "Düzenle"),
+			(Sekme::Zamanlama, ikon::AUDIO, "Zamanla"),
+			(Sekme::Dizgi, ikon::PALETTE, "Dizgi"),
+			(Sekme::Ayarlar, ikon::SETTINGS, "Ayarlar"),
+		];
+		Panel::top("mobile-actions").show(ui, |ui| {
+			ui.horizontal(|ui| {
+				ui.spacing_mut().interact_size.y = 44.0;
+				ui.menu_button("Dosya", |menu| {
+					if menu.button("Yeni altyazı").clicked() {
+						self.request_new_document();
+						menu.close();
+					}
+					if menu.button("Altyazı aç…").clicked() {
+						self.tarayici_ac(SecimTur::Altyazi);
+						menu.close();
+					}
+					if menu.button("Farklı kaydet…").clicked() {
+						self.kayit_yeri_sec();
+						menu.close();
+					}
+					#[cfg(target_os = "android")]
+					if menu.button("SRT dışa aktar…").clicked() {
+						self.kayit_bicimi("srt", true);
+						menu.close();
+					}
+				});
+				let mut video_button = egui::Button::new("Video aç…");
+				if self.video.is_none() {
+					let selection = ui.visuals().selection;
+					video_button = egui::Button::new(RichText::new("Video aç…").color(selection.stroke.color))
+						.fill(selection.bg_fill);
+				}
+				if ui.add(video_button).clicked() {
+					self.tarayici_ac(SecimTur::Video);
+				}
+				if ui.button("Kaydet").clicked() {
+					self.kaydet();
+				}
+				ui.menu_button("⋯", |menu| {
+					if menu.button("Komutlar…").clicked() {
+						self.command_query = Some(String::new());
+						menu.close();
+					}
+					if menu.button("Otomasyon…").clicked() {
+						self.lua_window = true;
+						menu.close();
+					}
+					if menu.button("Geri al").clicked() {
+						self.geri_al();
+						menu.close();
+					}
+					if menu.button("İleri al").clicked() {
+						self.ileri_al();
+						menu.close();
+					}
+				}).response.on_hover_text("Düzenleme komutları");
+			});
+		});
+		Panel::bottom("vtabs").show(ui, |ui| {
+			if !self.note.is_empty() {
+				ui.add(egui::Label::new(RichText::new(&self.note).weak()).truncate())
+					.on_hover_text(&self.note);
+			}
+			ui.horizontal(|ui| {
+				ui.spacing_mut().item_spacing.x = 4.0;
+				ui.spacing_mut().button_padding = egui::vec2(2.0, 4.0);
+				let width = ((ui.available_width() - 12.0) / 4.0).floor();
+				for (tab, icon, label) in sekmeler {
+					if ui.add(egui::Button::selectable(self.aktif == tab, format!("{icon}\n{label}"))
+						.min_size(egui::vec2(width, 52.0))).clicked() && self.aktif != tab {
+						self.stop_timeline_playback();
+						self.aktif = tab;
 					}
 				}
 			});
-			su.add_space(6.0);
 		});
-		CentralPanel::default().show_inside(ui, |su| {
-			match self.aktif {
-				Sekme::Altyazi => {
-					// P5.4 gece (antislop-layoutmobile): edit kutusu mobili
-					// ayrı duruma taşınır — 44px hedef bandı, çok dizen
-					// metin kutusu, yatay taşma yok (horizontal_wrapped)
-					self.duzen_kutusu(su, true);
-					self.durum_icerik(su, true);
-					if su.button("Otomasyon…").clicked() {
-						self.lua_window = true;
+		CentralPanel::default().show(ui, |ui| match self.aktif {
+			Sekme::Altyazi => {
+				if self.video.is_some() {
+					self.video_icerik(ui, true, true);
+					ui.separator();
+				}
+				ui.horizontal_wrapped(|ui| {
+					ui.spacing_mut().interact_size.y = 44.0;
+					if ui.add_enabled(!self.rows.is_empty(), egui::Button::new("Çeviri asistanı")).clicked() {
+						self.open_translation();
 					}
-					self.grid_icerik(su, true);
+					if ui.button("Satır ekle").clicked() { self.satir_ekle_tetik(false); }
+				});
+				if self.secili.is_some() {
+					let max_height = (ui.available_height() * 0.48).max(0.0);
+					ScrollArea::vertical().id_salt("mobile-row-editor").max_height(max_height)
+						.show(ui, |ui| self.duzen_kutusu(ui, true));
+					ui.separator();
 				}
-				Sekme::Video => self.video_icerik(su, true),
-				Sekme::Ses => {
-					egui::ScrollArea::vertical()
-						.id_salt("mobil-ses")
-						.auto_shrink([false, false])
-						.show(su, |s| {
-							self.ses_icerik(s, true, false);
-						});
+				self.grid_icerik(ui, true);
+			}
+			Sekme::Zamanlama => {
+				ScrollArea::vertical().id_salt("mobile-timing").show(ui, |ui| {
+					ui.horizontal_wrapped(|ui| {
+						ui.spacing_mut().interact_size.y = 44.0;
+						if ui.button("Ses aç…").clicked() { self.tarayici_ac(SecimTur::Ses); }
+						if ui.button("Zaman kaydır…").clicked() { self.shift_win = true; }
+						if ui.button("Karaoke…").clicked() { self.open_karaoke_dialog(); }
+						if ui.button("Zamanlamayı düzelt…").clicked() { self.open_timing_processor(); }
+					});
+					self.ses_icerik(ui, true, false);
+				});
+			}
+			Sekme::Dizgi => {
+				if ui.add(egui::Button::new("Stil yöneticisi…").min_size(egui::vec2(0.0, 44.0))).clicked() {
+					self.stil_win = true;
 				}
-				Sekme::Stil => self.stil_icerik(su, true),
-				Sekme::Form => self.form_icerik(su, true),
-				Sekme::Ayarlar => self.ayarlar_bolum(su),
+				if self.video.is_some() {
+					ScrollArea::vertical().id_salt("mobile-typeset").show(ui, |ui| {
+						self.video_icerik(ui, true, false);
+					});
+				}
+			}
+			Sekme::Ayarlar => {
+				ScrollArea::vertical().id_salt("mobile-settings").show(ui, |ui| {
+					self.ayarlar_bolum(ui);
+					if self.dialog.is_some() { self.form_icerik(ui, true); }
+				});
 			}
 		});
-		// P5.4 gece: mobil yüzede paylaşımlı diyaloglar (Ara-Bul / zaman
-		// kaydır / Ayarlar pencere) — masaüstü ile aynı kanal
 		self.diyaloglar(ui);
 	}
 
-
 	/// Video/ses dosyası yükler ve notu tazeler (menü/toolbar çağrısı)
 	fn video_ac(&mut self, path: &str) {
+		self.stop_timeline_playback();
 		let input = path.to_owned();
 		let (send, result) = std::sync::mpsc::channel();
 		let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -8015,7 +8134,13 @@ impl GridApp {
 					velnosub_ui_open_video(path.as_ptr(), audio_cancelled,
 						std::sync::Arc::as_ptr(&worker_cancel).cast())
 				};
-				document_io_result(h, "Video dosyası açılamadı").map(|h| (OpenedVideo(Some(h)), input))
+				let opened = OpenedVideo(Some(document_io_result(h, "Video dosyası açılamadı")?));
+				let (width, height, _, _) = video_geom(h)?;
+				let pixels = video_kare(h, 0)?;
+				if pixels.len() != width * height * 4 {
+					return Err("İlk video karesi okunamadı".into());
+				}
+				Ok(ReadyVideo { opened, path: input, first_frame: bgra_to_image(&pixels, width, height) })
 			});
 			let _ = send.send(result);
 		}) {
@@ -8027,12 +8152,12 @@ impl GridApp {
 		}
 	}
 
-	fn video_yukleme_sonucu(&mut self, ui: &mut egui::Ui) {
+	fn video_yukleme_sonucu(&mut self, ctx: &egui::Context) {
 		let Some(pending) = &self.pending_video else { return };
 		match pending.result.try_recv() {
 			Ok(result) => {
 				self.pending_video = None;
-				if let Err(error) = result.and_then(|(opened, path)| self.load_video(opened, &path)) {
+				if let Err(error) = result.and_then(|ready| self.load_video(ctx, ready)) {
 					self.note = format!("Video açılamadı: {error}");
 				}
 			}
@@ -8040,18 +8165,30 @@ impl GridApp {
 				self.pending_video = None;
 				self.note = "Video yükleyicisi kapandı".into();
 			}
-			Err(std::sync::mpsc::TryRecvError::Empty) => {
-				ui.horizontal(|ui| {
-					ui.spinner();
-					ui.label("Video kareleri dizinleniyor…");
-					if ui.button("İptal").clicked() {
-						self.pending_video = None;
-						self.note = "Video yükleme iptal edildi".into();
-					}
-				});
-				ui.ctx().request_repaint_after(std::time::Duration::from_millis(120));
-			}
+			Err(std::sync::mpsc::TryRecvError::Empty) => (),
 		}
+	}
+
+	fn video_file_transfer_pending(&self) -> bool {
+		#[cfg(target_os = "android")]
+		return matches!(self.android_belge, Some(AndroidBelge::Ac(SecimTur::Video)));
+		#[cfg(not(target_os = "android"))]
+		false
+	}
+
+	fn video_loading_window(&mut self, ctx: &egui::Context) {
+		if self.video_file_transfer_pending() {
+			video_loading_dialog(ctx, "Video dosyası alınıyor…", false);
+			return;
+		}
+		if self.pending_video.is_some() && video_loading_dialog(ctx, "Video hazırlanıyor…", true) {
+			self.cancel_video_open();
+		}
+	}
+
+	fn cancel_video_open(&mut self) {
+		self.pending_video = None;
+		self.note = "Video yükleme iptal edildi".into();
 	}
 
 	fn ses_ac(&mut self, yol: &str) {
@@ -8451,6 +8588,14 @@ impl GridApp {
 		let mut hatalar: Vec<String> = Vec::new();
 		let hedef = if mobil { 44.0 } else { 0.0 };
 		ui.vertical(|ev| {
+			let touch_editor = mobil.then(|| {
+				ev.strong("Altyazı metni");
+				TextEdit::multiline(&mut metin)
+					.id_salt(("mobile-subtitle-text", i))
+					.desired_width(ev.available_width())
+					.desired_rows(2)
+					.show(ev)
+			});
 			ev.horizontal_wrapped(|h| {
 				// Yorum onaykutusu — aegisub edit kutusu başlığı; mobilde
 				// dar onaykutusu darlana (kutu mesafesi dilimi)
@@ -8551,11 +8696,8 @@ impl GridApp {
 			});
 			// P5.4 gece: metin kutusu ÖNCE — imleci bu çerçeveden alır;
 			// tag şeridi ALTA (başparmak kolu: antislop-layoutmobile)
-			let out = if mobil {
-				TextEdit::multiline(&mut metin)
-					.desired_width(ev.available_width().min(10_000.0))
-					.desired_rows(4)
-					.show(ev)
+			let out = if let Some(out) = touch_editor {
+				out
 			} else {
 				// P6.2: düzen kutusu SABİT bant — uzun metin iç-alanda kayar
 				// (aegisub edit-pane kuralı; pencere kaydırması yok)
@@ -8720,7 +8862,7 @@ impl GridApp {
 					egui::pos2(divider.x, audio.bottom()), egui::vec2(right_size, b.duzen_yuk));
 				self.classic_pane(workbench, "classic-video", video, |app, ui| {
 					if app.video.is_some() {
-						app.video_icerik(ui, false);
+						app.video_icerik(ui, false, false);
 					} else if ui.button("Video aç…").clicked() {
 						app.tarayici_ac(SecimTur::Video);
 					}
@@ -8818,7 +8960,7 @@ impl eframe::App for GridApp {
 			crate::not_yaz("A4 editor ready");
 		}
 		self.ses_yukleme_sonucu(ui);
-		self.video_yukleme_sonucu(ui);
+		self.video_yukleme_sonucu(ui.ctx());
 		#[cfg(target_os = "android")]
 		{
 			{
@@ -8834,22 +8976,29 @@ impl eframe::App for GridApp {
 			// before the Activity receives onBackPressed.
 			let legacy_back = android_activity::AndroidApp::sdk_version() < 33
 				&& ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::BrowserBack));
-			if self.android_belge.is_some() {
+			if self.android_belge.is_some()
+				&& !matches!(self.android_belge, Some(AndroidBelge::Ac(SecimTur::Video))) {
 				return;
 			}
-			if close_requested || legacy_back {
+			if (close_requested || legacy_back) && self.pending_video.is_some() {
+				self.cancel_video_open();
+			} else if (close_requested || legacy_back) && self.android_belge.is_none() {
 				if let Some(form) = self.macro_form.take() {
 					self.abort_macro(form);
 					return;
 				}
-			}
-			if (close_requested || legacy_back) && self.bekleyen_belge.is_none() {
-				self.bekleyen_belge = Some(PendingDocumentAction::Close);
-				if !self.belge_degisti() {
-					self.finish_pending_document();
-					return;
+				if self.bekleyen_belge.is_none() {
+					self.bekleyen_belge = Some(PendingDocumentAction::Close);
+					if !self.belge_degisti() {
+						self.finish_pending_document();
+						return;
+					}
 				}
 			}
+		}
+		let video_loading = self.pending_video.is_some() || self.video_file_transfer_pending();
+		if video_loading {
+			self.video_loading_window(ui.ctx());
 		}
 		if self.macro_form.is_some() {
 			self.macro_dialog(ui.ctx());
@@ -8864,16 +9013,13 @@ impl eframe::App for GridApp {
 			return;
 		}
 		use crate::hotkeys::Action;
-		if self.macro_form.is_none() && self.translation.is_none() && !self.hotkeys_window
+		if !video_loading && self.macro_form.is_none() && self.translation.is_none() && !self.hotkeys_window
 			&& self.hotkeys.consume(ui, Action::Palette) {
 			self.command_query = Some(String::new());
 		}
 		self.komut_paleti(ui.ctx());
 		self.hotkey_dialog(ui.ctx());
-		// Android uses the classic editor by default at every orientation.
-		// On desktop, the automatic setting adapts to the available space.
 		let etkin = match self.duzen {
-			Duzen::Otomatik if cfg!(target_os = "android") => Duzen::Masaustu,
 			Duzen::Otomatik => {
 				// Zoom'lu noktaları iki eksende de yerel (taban ppp)
 				// boyuta indir: 640–800 pt yerel yatay ekran, 0.8× zoom
@@ -8900,7 +9046,7 @@ impl eframe::App for GridApp {
 				ui.ctx().set_pixels_per_point(b);
 			}
 		}
-		if self.bekleyen_belge.is_none() && self.command_query.is_none()
+		if !video_loading && self.bekleyen_belge.is_none() && self.command_query.is_none()
 			&& self.translation.is_none() && self.macro_form.is_none() && !self.hotkeys_window {
 			if self.hotkeys.consume(ui, Action::SaveAs) {
 				self.kayit_yeri_sec();
@@ -8956,12 +9102,47 @@ impl eframe::App for GridApp {
 			// "Küçült" içeride `ses_win`i kapatır; X ise `acik`ı.
 			self.ses_win = acik && self.ses_win;
 		}
+		if !video_loading && (self.pending_video.is_some() || self.video_file_transfer_pending()) {
+			self.video_loading_window(ui.ctx());
+		}
 	}
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn video_loading_modal_animates_and_respects_cancellation_mode() {
+		let ctx = egui::Context::default();
+		let frame = |time: f64, event: Option<egui::Event>, cancellable: bool| {
+			let mut cancelled = false;
+			let input = egui::RawInput {
+				screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(360.0, 760.0))),
+				time: Some(time),
+				events: event.into_iter().collect(),
+				..Default::default()
+			};
+			let mut output = ctx.run_ui(input, |ui| {
+				cancelled = video_loading_dialog(ui.ctx(), "Video hazırlanıyor…", cancellable);
+			});
+			output.textures_delta.clear();
+			(cancelled, output.shapes)
+		};
+		let first = frame(0.3, None, true);
+		let second = frame(0.6, None, true);
+		assert!(!first.0 && !second.0);
+		assert_ne!(first.1, second.1, "the wave should move between frames");
+		let escape = || egui::Event::Key {
+			key: egui::Key::Escape,
+			physical_key: None,
+			pressed: true,
+			repeat: false,
+			modifiers: egui::Modifiers::NONE,
+		};
+		assert!(!frame(0.8, Some(escape()), false).0);
+		assert!(frame(1.0, Some(escape()), true).0);
+	}
 
 	#[test]
 	fn material_accent_uses_a_readable_selection_foreground() {
