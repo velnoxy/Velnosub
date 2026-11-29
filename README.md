@@ -45,12 +45,10 @@ Masaüstü paketleri mevcut wxWidgets editöründen üretilir. GitHub Actions'ta
 | Windows x64 | Kullanıcı hesabına kurulan setup EXE, kendi klasörüne açılan portable EXE ve portable ZIP |
 | Linux x86_64 | AppImage |
 | Fedora 44 ve 45 x86_64 | Her sürüme ayrı RPM (`Fedora RPM` iş akışı) |
-| macOS Apple Silicon ve Intel | Her mimari için ayrı DMG |
 
 Windows portable paketinde `Velnosub.exe` uygulamayı açar ve ayarlar
 paketin klasöründe saklanır. Klasörün yazılabilir olması gerekir.
-Windows paketleri imzasızdır. macOS paketleri yerel doğrulama için ad hoc
-imzalanır ve Apple notarization içermez.
+Windows paketleri imzasızdır.
 
 Yerelde yapılandırma, derleme ve test için Meson ve Ninja kullanılır.
 İş akışındaki ilgili platform adımı, gereken derleme bağımlılıklarını listeler.
@@ -64,12 +62,6 @@ meson test -C build --print-errorlogs
 LINUXDEPLOY=/path/to/linuxdeploy APPIMAGETOOL=/path/to/appimagetool \
   tools/desktop/package-appimage.sh build dist
 tools/desktop/smoke-linux.sh dist/Velnosub-linux-x86_64.AppImage
-
-# macOS, yerel mimari
-meson setup build --buildtype=release -Dbuild_osx_bundle=true
-meson compile -C build
-meson test -C build --print-errorlogs
-tools/desktop/package-macos.sh build dist
 ```
 
 Windows'ta MSVC ve Inno Setup gereken hedefi derledikten sonra
