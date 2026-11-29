@@ -216,7 +216,8 @@ fn android_main(app: android_activity::AndroidApp) {
 	not_yaz("A1d DejaVuSans.ttf tamam");
 	varlik_yaz(&app, "velnosub/default_config.json", &baz.join("default_config.json"));
 	not_yaz("A1e default_config.json tamam");
-	let include_dir = baz.join("automation");
+	let bundled = baz.join("bundled");
+	let include_dir = bundled.join("automation/include");
 	if std::fs::create_dir_all(include_dir.join("aegisub")).is_ok() {
 		for name in [
 			"karaskel.lua", "karaskel-auto4.lua", "utils.lua", "utils-auto4.lua",
@@ -227,7 +228,7 @@ fn android_main(app: android_activity::AndroidApp) {
 			varlik_yaz(&app, &format!("velnosub/share/lua/inc/{name}"), &include_dir.join(name));
 		}
 		std::env::set_var("VELNOSUB_AEGIINC", &include_dir);
-		std::env::set_var("VELNOSUB_DATA_DIR", &include_dir);
+		std::env::set_var("VELNOSUB_DATA_DIR", bundled);
 	}
 	let scripts = baz.join("scripts");
 	if std::fs::create_dir_all(&scripts).is_ok() {

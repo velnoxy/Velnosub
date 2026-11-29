@@ -433,8 +433,11 @@ def test_user_lua_modules(abi, workdir):
     (modules / "example" / "helper.lua").write_text("return { value = 42 }\n")
     (modules / "example" / "include.lua").write_text("included = true\n")
     os.environ["VELNOSUB_MODULE_DIR"] = str(modules)
+    data = os.environ.pop("VELNOSUB_DATA_DIR", None)
     try:
         script = b"""
+assert(aegisub.decode_path('?data/automation/include'):match('^/'))
+assert(aegisub.decode_path('?script'):match('^/'))
 assert(require('example.helper').value == 42)
 assert(require('example.moon').probe == 'moon works')
 include('example/include.lua')
@@ -444,6 +447,8 @@ aegisub.register_macro('User modules', '', function() end)
         assert b"User modules" in macro_names(abi, script)
     finally:
         del os.environ["VELNOSUB_MODULE_DIR"]
+        if data is not None:
+            os.environ["VELNOSUB_DATA_DIR"] = data
 
 
 def main():

@@ -1467,13 +1467,15 @@ aegisub.decode_path = function(path)
 	if not token or (suffix ~= "" and not suffix:match("^[/\\]")) then
 		return original
 	end
+	local have_lfs, lfs = pcall(require, "lfs")
+	local cwd = have_lfs and lfs.currentdir() or "."
 	local user = os.getenv("VELNOSUB_USER_DIR") or
-		((os.getenv("HOME") or ".") .. "/.velnosub")
+		((os.getenv("HOME") or cwd) .. "/.velnosub")
 	local roots = {
 		user = user,
 		["local"] = user,
-		data = os.getenv("VELNOSUB_DATA_DIR") or ".",
-		script = script_dir or os.getenv("VELNOSUB_SCRIPT_DIR") or ".",
+		data = os.getenv("VELNOSUB_DATA_DIR") or cwd,
+		script = script_dir or os.getenv("VELNOSUB_SCRIPT_DIR") or cwd,
 		audio = parent_dir(context.audio_file),
 		video = parent_dir(context.video_file),
 		temp = os.getenv("VELNOSUB_CACHE") or os.getenv("TMPDIR") or "/tmp",
