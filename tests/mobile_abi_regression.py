@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 SEED = ROOT / "tools/cross/apk-ui/seed"
@@ -360,6 +361,91 @@ def test_legacy_encoding(abi, workdir):
         abi.velnosub_abi_close(document)
 
 
+def test_1080p_seek(abi, workdir):
+    video = workdir / "1080p.mp4"
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=24:d=3",
+        "-c:v", "libx264", "-threads", "2", "-preset", "ultrafast", "-g", "24", str(video),
+    ], check=True)
+    handle = abi.velnosub_abi_video_open(bytes(video))
+    assert handle >= 0, abi.velnosub_abi_last_error()
+    try:
+        pixels = ctypes.create_string_buffer(1920 * 1080 * 4)
+        durations = []
+        for frame in (53, 7, 69, 24, 44, 1):
+            start = time.perf_counter()
+            assert abi.velnosub_abi_video_frame(handle, frame, pixels, len(pixels)) == len(pixels)
+            durations.append((time.perf_counter() - start) * 1000)
+        assert len(set(pixels.raw[:16384])) > 1
+        print(f"Host 1080p random seeks: {min(durations):.1f}–{max(durations):.1f} ms")
+    finally:
+        abi.velnosub_abi_video_close(handle)
+
+
+def test_large_document_and_font_collector(abi, workdir):
+    source = workdir / "large.ass"
+    header = (SEED / "karaskel-dene.ass").read_text().split("[Events]", 1)[0]
+    header = header.replace("Default,Arial,", "Default,DejaVu Sans,")
+    rows = (
+        "Dialogue: 0,0:00:01.00,0:00:03.00,Default,actor|name,3,4,5,effect|field,"
+        r"hello {\fnVelnosub Missing Font} world" + "\n"
+    )
+    source.write_text(header + "[Events]\n" + rows * 5000)
+    handle = abi.velnosub_abi_open(bytes(source))
+    assert handle >= 0, abi.velnosub_abi_last_error()
+    try:
+        read_row = ctypes.CFUNCTYPE(None, ctypes.c_void_p, *([ctypes.c_char_p] * 6), *([ctypes.c_int] * 5))
+        entries = []
+
+        @read_row
+        def read(_, start, stop, text, style, actor, effect, comment, layer, left, right, vertical):
+            entries.append((start, stop, text, style, actor, effect, comment, layer, left, right, vertical))
+
+        began = time.perf_counter()
+        assert abi.velnosub_abi_read_rows(handle, None, read) == 0
+        elapsed_ms = (time.perf_counter() - began) * 1000
+        assert len(entries) == 5000
+        assert entries[-1][4:] == (b"actor|name", b"effect|field", 0, 0, 3, 4, 5)
+        print(f"Host 5000-row read: {elapsed_ms:.1f} ms")
+
+        report_font = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p,
+                                      ctypes.c_int, ctypes.c_int, ctypes.c_int)
+        fonts = {}
+
+        @report_font
+        def report(_, family, path, bold, italic, status):
+            fonts[(family, bold, italic)] = (path, status)
+
+        assert abi.velnosub_abi_collect_fonts(handle, None, report) == 0, abi.velnosub_abi_last_error()
+        assert fonts[(b"DejaVu Sans", 0, 0)][1] == 1
+        assert fonts[(b"Velnosub Missing Font", 0, 0)] == (b"", 0)
+        assert abi.velnosub_abi_attach_font(handle, bytes(SEED / "DejaVuSans.ttf")) == 0
+        assert abi.velnosub_abi_collect_fonts(handle, None, report) == 0
+        assert fonts[(b"DejaVu Sans", 0, 0)][1] == 2
+    finally:
+        abi.velnosub_abi_close(handle)
+
+
+def test_user_lua_modules(abi, workdir):
+    modules = workdir / "modules"
+    (modules / "example").mkdir(parents=True)
+    (modules / "example" / "moon.moon").write_text("return { probe: 'moon works' }\n")
+    (modules / "example" / "helper.lua").write_text("return { value = 42 }\n")
+    (modules / "example" / "include.lua").write_text("included = true\n")
+    os.environ["VELNOSUB_MODULE_DIR"] = str(modules)
+    try:
+        script = b"""
+assert(require('example.helper').value == 42)
+assert(require('example.moon').probe == 'moon works')
+include('example/include.lua')
+assert(included)
+aegisub.register_macro('User modules', '', function() end)
+"""
+        assert b"User modules" in macro_names(abi, script)
+    finally:
+        del os.environ["VELNOSUB_MODULE_DIR"]
+
+
 def main():
     os.environ["VELNOSUB_AEGIINC"] = str(INCLUDES)
     os.environ["VELNOSUB_DATA_DIR"] = str(INCLUDES)
@@ -377,6 +463,9 @@ def main():
         test_karaoke_timing(abi, workdir)
         test_style_catalog(abi, workdir)
         test_legacy_encoding(abi, workdir)
+        test_1080p_seek(abi, workdir)
+        test_large_document_and_font_collector(abi, workdir)
+        test_user_lua_modules(abi, workdir)
     print("Mobile ABI regressions passed")
 
 

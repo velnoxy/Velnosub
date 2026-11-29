@@ -12,6 +12,7 @@ pub mod layout;
 mod hotkeys;
 mod timing_processor;
 pub mod visual_geom;
+mod perspective;
 mod video_metadata;
 mod spelling;
 
@@ -233,6 +234,10 @@ fn android_main(app: android_activity::AndroidApp) {
 		std::env::set_var("VELNOSUB_SCRIPT_DIR", scripts);
 	}
 	std::env::set_var("VELNOSUB_USER_DIR", &baz);
+	let modules = baz.join("automation/include");
+	if std::fs::create_dir_all(&modules).is_ok() {
+		std::env::set_var("VELNOSUB_MODULE_DIR", modules);
+	}
 
 	// abi.rs CWD-fallbacklerini abs yola bağla (Android'de cwd=/ = read-only);
 	// fonts/config/ayar kayıt dosyaları filesDir'den okunur/yazılır

@@ -114,6 +114,20 @@ jobs:
         run: PHASE=rust bash tools/cross/apk-ui/ci-setup.sh
       - name: apk paketle
         run: PHASE=apk bash tools/cross/apk-ui/ci-setup.sh
+      - name: Güncelleme denemesi için test imzalı üretim APK'sı
+        if: matrix.abi == 'x86_64'
+        env:
+          REL: '1'
+          RELEASE_KEYSTORE: ${{ github.workspace }}/tools/cross/apk-alpha/velnosub-debug.keystore
+          RELEASE_KEY_ALIAS: velnosubdebug
+          RELEASE_STORE_PASSWORD: velnosub
+          RELEASE_KEY_PASSWORD: velnosub
+          RELEASE_VERSION_NAME: ci-upgrade
+        run: |
+          version=$(sed -n 's/.*android:versionCode="\([0-9]*\)".*/\1/p' tools/cross/apk-ui/AndroidManifest.xml)
+          export RELEASE_VERSION_CODE=$((version + 1))
+          python3 -m pip install Pillow
+          PHASE=apk bash tools/cross/apk-ui/ci-setup.sh
       - name: KVM erişimini etkinleştir
         if: matrix.abi == 'x86_64'
         run: |
@@ -128,6 +142,7 @@ jobs:
           script: >-
             bash tools/cross/apk-ui/smoke-adb.sh tools/cross/apk-ui/velnosub-ui-0.1.1-alpha16-x86_64.apk
             && PHASE=test-android bash tools/cross/apk-ui/ci-setup.sh
+            && bash tools/cross/apk-ui/upgrade-adb.sh tools/cross/apk-ui/velnosub-ui-ci-upgrade-x86_64.apk
       - name: artifact yükle
         uses: actions/upload-artifact@v4
         with:
@@ -136,5 +151,6 @@ jobs:
             tools/cross/apk-ui/velnosub-ui-*.apk
             !tools/cross/apk-ui/*-unsigned.apk
             !tools/cross/apk-ui/*-aligned.apk
+            !tools/cross/apk-ui/*-ci-upgrade-*.apk
           if-no-files-found: error
           retention-days: 30

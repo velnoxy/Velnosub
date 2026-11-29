@@ -134,7 +134,10 @@ public final class DocumentActivity extends NativeActivity {
                     file.delete();
                     file.getParentFile().delete();
                 }
-                report(-1, "");
+                String detail = error instanceof SecurityException
+                        ? "Dosya erişim izni reddedildi."
+                        : error.getLocalizedMessage();
+                report(-1, detail == null ? "" : detail);
             }
         }, "velnosub-document").start();
     }

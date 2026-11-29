@@ -48,6 +48,7 @@
 
 #include <algorithm>
 #include <boost/locale/generator.hpp>
+#include <boost/algorithm/string/case_conv.hpp>
 
 // P5.5: kutu-sesi — ffmpeg linki STATİK .a hattıdır (build-apk.sh 8. adım
 // sembol-kapanış denetimi build-time yakalar). DİKKAT: vendored ffmpeg
@@ -88,6 +89,9 @@ extern "C" {
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
+#include <filesystem>
+#include <set>
+#include <tuple>
 #include <iostream>
 #include <iterator>
 #include <map>
@@ -385,6 +389,8 @@ static bool load_macro(lua_State *lua, const char *shim, const char *script, int
 	std::vector<agi::fs::path> includes;
 	if (auto *include_dir = std::getenv("VELNOSUB_AEGIINC"))
 		includes.emplace_back(include_dir);
+	if (auto *modules = std::getenv("VELNOSUB_MODULE_DIR"))
+		includes.emplace_back(modules);
 	if (auto *user_dir = std::getenv("VELNOSUB_SCRIPT_DIR"))
 		includes.emplace_back(user_dir);
 	for (auto candidate : {"automation/include", "../automation/include"}) {
@@ -677,6 +683,25 @@ int velnosub_abi_reload_count(int h, const char *out_path) {
 		g_ctx.at(h)->reader->ReadFile(&reloaded, agi::fs::path(out_path),
 		                              agi::vfr::Framerate(), "utf-8");
 		return static_cast<int>(reloaded.Events.size());
+	}
+	catch (agi::Exception const& e) { set_err(e.GetMessage()); }
+	catch (std::exception const& e) { set_err(e.what()); }
+	return -1;
+}
+
+using ReadRow = void (*)(void *, const char *, const char *, const char *,
+                         const char *, const char *, const char *, int, int, int, int, int);
+int velnosub_abi_read_rows(int h, void *data, ReadRow callback) {
+	try {
+		auto const &events = g_ctx.at(h)->file.Events;
+		for (auto const &row : events) {
+			auto start = row.Start.GetAssFormatted();
+			auto end = row.End.GetAssFormatted();
+			callback(data, start.c_str(), end.c_str(), row.Text.get().c_str(),
+			         row.Style.get().c_str(), row.Actor.get().c_str(), row.Effect.get().c_str(),
+			         row.Comment, row.Layer, row.Margin[0], row.Margin[1], row.Margin[2]);
+		}
+		return 0;
 	}
 	catch (agi::Exception const& e) { set_err(e.GetMessage()); }
 	catch (std::exception const& e) { set_err(e.what()); }
@@ -2082,6 +2107,125 @@ int velnosub_abi_video_geom(int h, int *out_w, int *out_h, double *out_fps, int 
 	return -1;
 }
 
+using ReportFont = void (*)(void *, const char *, const char *, int, int, int);
+
+int velnosub_abi_collect_fonts(int h, void *data, ReportFont report) {
+	try {
+		auto const &file = g_ctx.at(h)->file;
+		using Font = std::tuple<std::string, bool, bool>;
+		std::map<std::string, Font> styles;
+		std::set<Font> used;
+		for (auto const &style : file.Styles)
+			styles.emplace(style.name, Font{style.font, style.bold, style.italic});
+
+		for (auto const &line : file.Events) {
+			if (line.Comment) continue;
+			auto const found = styles.find(line.Style.get());
+			Font initial = found != styles.end() ? found->second : Font{"Arial", false, false};
+			Font current = initial;
+			for (auto const &block : line.ParseTags()) {
+				switch (block->GetType()) {
+					case AssBlockType::PLAIN:
+						if (!block->GetText().empty()) used.insert(current);
+						break;
+					case AssBlockType::OVERRIDE:
+						for (auto const &tag : static_cast<AssDialogueBlockOverride&>(*block).Tags) {
+							if (tag.Name == "\\r") {
+								auto reset = styles.find(tag.Params[0].Get<std::string>(""));
+								current = reset == styles.end() ? initial : reset->second;
+							}
+							else if (tag.Name == "\\fn") std::get<0>(current) = tag.Params[0].Get(std::get<0>(initial));
+							else if (tag.Name == "\\b") std::get<1>(current) = tag.Params[0].Get(std::get<1>(initial));
+							else if (tag.Name == "\\i") std::get<2>(current) = tag.Params[0].Get(std::get<2>(initial));
+						}
+						break;
+					default: break;
+				}
+			}
+		}
+
+		if (used.empty()) return 0;
+		FT_Library ft = nullptr;
+		if (FT_Init_FreeType(&ft)) throw std::runtime_error("FreeType açılamadı");
+		std::unique_ptr<std::remove_pointer_t<FT_Library>, decltype(&FT_Done_FreeType)> library(ft, &FT_Done_FreeType);
+
+		struct Match {
+			std::string path;
+			bool attached;
+		};
+		std::map<Font, Match> available;
+		auto add_face = [&](FT_Face face, std::string const &path, bool attached) {
+			if (!face->family_name) return;
+			bool bold = face->style_flags & FT_STYLE_FLAG_BOLD;
+			bool italic = face->style_flags & FT_STYLE_FLAG_ITALIC;
+			auto record = [&](const char *name) {
+				if (!name || !*name) return;
+				available.emplace(Font{boost::to_lower_copy(std::string(name)), bold, italic}, Match{path, attached});
+			};
+			record(face->family_name);
+			record(FT_Get_Postscript_Name(face));
+		};
+		for (auto const &attachment : file.Attachments) {
+			if (attachment.Group() != AssEntryGroup::FONT) continue;
+			auto const &raw = attachment.GetEntryData();
+			auto header = raw.find('\n');
+			if (header == std::string::npos) continue;
+			auto bytes = agi::ass::UUDecode(raw.data() + header + 1, raw.data() + raw.size());
+			for (FT_Long index = 0; !bytes.empty(); ++index) {
+				FT_Face face = nullptr;
+				if (FT_New_Memory_Face(ft, reinterpret_cast<const FT_Byte *>(bytes.data()), bytes.size(), index, &face)) break;
+				add_face(face, attachment.GetFileName(), true);
+				auto count = face->num_faces;
+				FT_Done_Face(face);
+				if (index + 1 >= count) break;
+			}
+		}
+
+		auto scan_file = [&](std::filesystem::path const &path) {
+			auto extension = boost::to_lower_copy(path.extension().string());
+			if (extension != ".ttf" && extension != ".otf" && extension != ".ttc" && extension != ".otc") return;
+			const auto filename = path.string();
+			for (FT_Long index = 0;; ++index) {
+				FT_Face face = nullptr;
+				if (FT_New_Face(ft, filename.c_str(), index, &face)) break;
+				add_face(face, filename, false);
+				auto count = face->num_faces;
+				FT_Done_Face(face);
+				if (index + 1 >= count) break;
+			}
+		};
+		if (auto default_font = std::getenv("VELNOSUB_FONT")) scan_file(default_font);
+		std::vector<std::filesystem::path> roots;
+#ifdef __ANDROID__
+		roots = {"/system/fonts", "/product/fonts", "/system_ext/fonts"};
+#else
+		roots = {"/usr/share/fonts", "/usr/local/share/fonts"};
+		if (auto home = std::getenv("HOME")) roots.emplace_back(std::filesystem::path(home) / ".local/share/fonts");
+#endif
+		for (auto const &path : roots) {
+			std::error_code error;
+			std::filesystem::recursive_directory_iterator it(
+				path, std::filesystem::directory_options::skip_permission_denied, error), end;
+			for (; it != end && !error; it.increment(error)) {
+				if (it->is_regular_file(error)) scan_file(it->path());
+				error.clear();
+			}
+		}
+
+		for (auto const &[family, bold, italic] : used) {
+			auto name = family;
+			if (!name.empty() && name.front() == '@') name.erase(0, 1);
+			auto match = available.find(Font{boost::to_lower_copy(name), bold, italic});
+			int status = match == available.end() ? 0 : (match->second.attached ? 2 : 1);
+			report(data, family.c_str(), status ? match->second.path.c_str() : "", bold, italic, status);
+		}
+		return 0;
+	}
+	catch (agi::Exception const& e) { set_err(e.GetMessage()); }
+	catch (std::exception const& e) { set_err(e.what()); }
+	return -1;
+}
+
 int velnosub_abi_attach_font(int h, const char *filename) {
 	try {
 		if (!filename || !*filename) {
@@ -3215,11 +3359,11 @@ extern "C" int velnosub_abi_document_poll(char *path, size_t len) {
 	std::lock_guard<std::mutex> lock(document_mutex);
 	int status = document_status;
 	document_status = 0;
-	if (status != 1)
-		return status;
-	if (document_path.size() >= len)
-		return -1;
-	std::memcpy(path, document_path.c_str(), document_path.size() + 1);
-	return 1;
+	if (status == 1 || status == -1) {
+		if (document_path.size() >= len)
+			return -1;
+		std::memcpy(path, document_path.c_str(), document_path.size() + 1);
+	}
+	return status;
 }
 #endif

@@ -105,12 +105,12 @@ Notlar:
 
 ## Android arayüzü ve APK
 
-Android varsayılan olarak klasik Aegisub düzeniyle açılır. Üstte menü ve araç
-çubuğu, çalışma alanında solda video, sağda ses ve satır düzenleyici, altta
-ise altyazı tablosu yer alır. Dar ekranda tablonun diğer sütunları yatay
-kaydırmayla açılır. Kompakt sekmeli düzen Görünüm menüsünden seçilebilir.
+Android dar ekranlarda **Düzenle**, **Zamanla**, **Dizgi** ve **Ayarlar**
+sekmelerini açar. Açık videonun önizlemesi ve seçili satırı oynatma düğmesi
+Düzenle sekmesindedir. Ayarlar bölümünden klasik Aegisub düzeni seçilebilir.
+Video açılırken hareketli ilerleme çubuğu ilk kare hazır olana kadar görünür.
 
-Video açıldığında paneldeki **Video ölçeği** menüsü görüntüyü en-boy
+Dizgi sekmesindeki **Video ölçeği** menüsü görüntüyü en-boy
 oranını koruyarak sığdırır veya sabit bir yakınlaştırma yüzdesi uygular.
 %100’de bir video pikseli bir ekran pikseline karşılık gelir. Görüntü
 panele sığmazsa video alanında kaydırılabilir. **En-boy oranı** menüsünde
@@ -124,6 +124,19 @@ alınabilir. Tablo odağında Ctrl+A tüm satırları seçer, Ctrl+D çoğaltır
 ve Delete siler. Komut paletindeki **Çeviri asistanı** taslakları bir defada
 uygular. **Yazım denetimi**, kullanıcının seçtiği UTF-8 Hunspell
 `.aff` ve `.dic` dosyalarını kullanır.
+
+**Dizgi → Yazı tipi toplayıcı**, diyaloglarda kullanılan ASS yazı tiplerini
+ve biçimlerini listeler. Sistemde bulunan dosyalar Android dosya seçicisiyle
+dışa aktarılabilir veya birlikte ASS belgesine gömülebilir. **Perspektif**
+aracı, görünür, düz bir altyazı satırını dört köşeden biçimlendirir.
+Köşe sürükleme işlemi tek adımda geri alınabilir.
+
+**Otomasyon → Lua modülü ekle** bölümüne makronun `require()` çağrısındaki
+modül adını yaz ve karşılık gelen `.lua`, `.moon` veya Android ABI’sine uygun
+`.so` dosyasını seç. Örneğin `example.tools` adı modül dizininde
+`example/tools.lua` olarak kaydedilir. Bir makronun üçüncü taraf bağımlılıkları
+ayrıca kurulmalıdır. DependencyControl paket kurulumu ve masaüstü yerel
+kütüphanelerinin Android uyumluluğu ayrı doğrulama gerektirir.
 
 Güncel alpha APK'sı, başarılı `apk-build-ci` çalışmasının artifact bölümünde
 yer alır. Paketin desteklediği mimari varsayılan olarak arm64-v8a ve alt sınırı Android 10'dur

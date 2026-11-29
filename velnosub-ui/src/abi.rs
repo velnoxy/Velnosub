@@ -59,15 +59,9 @@ extern "C" {
 	fn velnosub_ui_open_document(in_path: *const c_char, encoding: *const c_char) -> c_int;
 	fn velnosub_abi_event_count(h: c_int) -> c_int;
 	fn velnosub_abi_style_count(h: c_int) -> c_int;
-	fn velnosub_abi_line_text(
-		h: c_int, idx: c_int, buf: *mut c_char, buflen: c_int,
-	) -> c_int;
-	fn velnosub_abi_line_times(
-		h: c_int, idx: c_int, buf: *mut c_char, buflen: c_int,
-	) -> c_int;
+	fn velnosub_abi_read_rows(h: c_int, rows: *mut std::ffi::c_void, read: ReadRow) -> c_int;
 	fn velnosub_abi_line_margins(h: c_int, idx: c_int, left: c_int, right: c_int, vertical: c_int) -> c_int;
 	fn velnosub_abi_edit_line(h: c_int, idx: c_int, text: *const c_char) -> c_int;
-	fn velnosub_abi_line_meta(h: c_int, idx: c_int, buf: *mut c_char, buflen: c_int) -> c_int;
 	fn velnosub_abi_line_meta_set(h: c_int, idx: c_int, stil: *const c_char,
 		aktor: *const c_char, etki: *const c_char, yorum: c_int, katman: c_int,
 	) -> c_int;
@@ -117,6 +111,7 @@ extern "C" {
 	fn velnosub_abi_dialog_showid(h: c_int) -> c_int;
 	fn velnosub_abi_dialog_close(h: c_int);
 	fn velnosub_ui_save_document(h: c_int, out_path: *const c_char) -> c_int;
+	fn velnosub_abi_collect_fonts(h: c_int, entries: *mut std::ffi::c_void, report: ReportFont) -> c_int;
 	fn velnosub_abi_attach_font(h: c_int, filename: *const c_char) -> c_int;
 	fn velnosub_abi_close(h: c_int);
 	fn velnosub_abi_last_error() -> *const c_char;
@@ -245,19 +240,6 @@ fn read_cstr(
 	}
 }
 
-fn line_text(h: c_int, idx: c_int) -> Result<String, String> {
-	read_cstr(
-		|h, buf, len| unsafe { velnosub_abi_line_text(h, idx, buf, len) },
-		h,
-	)
-}
-fn line_times(h: c_int, idx: c_int) -> Result<String, String> {
-	read_cstr(
-		|h, buf, len| unsafe { velnosub_abi_line_times(h, idx, buf, len) },
-		h,
-	)
-}
-
 /// Satır metnini çekirdeğe yaz (Commit hattı: COMMIT_DIAG_TEXT).
 fn edit_line(h: c_int, idx: usize, text: &str) -> Result<(), String> {
 	let c = match CString::new(text.to_string()) {
@@ -298,16 +280,6 @@ fn satir_metin_cek(
 	} else {
 		Ok(rc)
 	}
-}
-
-/// P5.4 gece: hat-meta okuyucu — C dizgesi
-/// "class|yorum|katman|stil|oyuncu|etki|mL|mR|mV" (ABI line_meta).
-fn line_meta_parts(h: c_int, idx: c_int) -> Result<Vec<String>, String> {
-	let s = read_cstr(
-		|h, buf, len| unsafe { velnosub_abi_line_meta(h, idx, buf, len) },
-		h,
-	)?;
-	Ok(s.split('|').map(|p| p.to_string()).collect())
 }
 
 /// P5.4 gece: hat-meta yazısı — None dizge / None sayı = alan DOKUNULMAZ.
@@ -446,23 +418,17 @@ fn video_geom(h: c_int) -> Result<(usize, usize, f64, i32), String> {
 }
 
 /// P4.3: BGRA kareyi tampona al (tampon-büyütmeli).
-fn video_kare(h: c_int, idx: c_int) -> Result<Vec<u8>, String> {
-	let mut len: c_int = 1 << 20;
-	loop {
-		let mut buf = vec![0u8; len as usize];
-		let n = unsafe {
-			velnosub_abi_video_frame(h, idx, buf.as_mut_ptr(), buf.len() as c_int)
-		};
-		if n < 0 {
-			return Err(last_error());
-		}
-		if (n as usize) <= buf.len() {
-			buf.truncate(n as usize);
-			return Ok(buf);
-		}
-		if n > len {
-			len = n;
-		}
+fn video_kare(handle: c_int, frame: c_int, width: usize, height: usize) -> Result<Vec<u8>, String> {
+	let len = width.checked_mul(height).and_then(|area| area.checked_mul(4))
+		.and_then(|length| c_int::try_from(length).ok())
+		.filter(|&length| length > 0)
+		.ok_or("Video kare boyutu geçersiz")?;
+	let mut pixels = vec![0; len as usize];
+	let result = unsafe { velnosub_abi_video_frame(handle, frame, pixels.as_mut_ptr(), len) };
+	match result {
+		result if result == len => Ok(pixels),
+		..0 => Err(last_error()),
+		_ => Err("Video kare boyutu çözümleme sırasında değişti".into()),
 	}
 }
 
@@ -505,7 +471,7 @@ impl VideoSection {
 
 	/// Karesi doku olarak ekle (her kare değişiminde çağırır).
 	fn cizim_cek(&mut self, ctx: &egui::Context) -> Result<(), String> {
-		let d = video_kare(self.handle, self.frame)?;
+		let d = video_kare(self.handle, self.frame, self.w, self.hgt)?;
 		if d.len() != self.w * self.hgt * 4 {
 			return Err(format!(
 				"kare uzunluğu uymadı: beklenen {}, gelen {}",
@@ -534,6 +500,55 @@ struct Row {
 	yorum: bool,
 	katman: i32,
 	kenarlar: [i32; 3],
+}
+
+struct FontUsage {
+	family: String,
+	path: String,
+	bold: bool,
+	italic: bool,
+	status: c_int,
+}
+
+type ReportFont = unsafe extern "C" fn(
+	*mut std::ffi::c_void, *const c_char, *const c_char, c_int, c_int, c_int,
+);
+
+unsafe extern "C" fn report_font(
+	entries: *mut std::ffi::c_void, family: *const c_char, path: *const c_char,
+	bold: c_int, italic: c_int, status: c_int,
+) {
+	(*entries.cast::<Vec<FontUsage>>()).push(FontUsage {
+		family: CStr::from_ptr(family).to_string_lossy().into_owned(),
+		path: CStr::from_ptr(path).to_string_lossy().into_owned(),
+		bold: bold != 0,
+		italic: italic != 0,
+		status,
+	});
+}
+
+type ReadRow = unsafe extern "C" fn(
+	*mut std::ffi::c_void, *const c_char, *const c_char, *const c_char,
+	*const c_char, *const c_char, *const c_char, c_int, c_int, c_int, c_int, c_int,
+);
+
+unsafe extern "C" fn read_row(
+	rows: *mut std::ffi::c_void, start: *const c_char, end: *const c_char, text: *const c_char,
+	style: *const c_char, actor: *const c_char, effect: *const c_char,
+	comment: c_int, layer: c_int, left: c_int, right: c_int, vertical: c_int,
+) {
+	let string = |ptr| CStr::from_ptr(ptr).to_string_lossy().into_owned();
+	(*rows.cast::<Vec<Row>>()).push(Row {
+		bas: string(start),
+		son: string(end),
+		text: string(text),
+		stil: string(style),
+		oyuncu: string(actor),
+		etki: string(effect),
+		yorum: comment != 0,
+		katman: layer,
+		kenarlar: [left, right, vertical],
+	});
 }
 
 /// P4.3: açılı video kolu ve önizleme dokusu durumu.
@@ -646,6 +661,35 @@ enum Arac {
 	Clip,
 	Vektor,
 	XY,
+	Perspektif,
+}
+
+struct PerspectiveEdit {
+	quad: [(f64, f64); 4],
+	size: (f64, f64),
+	anchor: (f64, f64),
+	text: String,
+	drag: Option<usize>,
+}
+
+fn perspective_text(text: &str, transform: crate::perspective::Transform) -> String {
+	let mut result = text.to_owned();
+	let pos = transform.position;
+	let org = transform.origin;
+	for (name, value) in [
+		("pos", format!("({:.3},{:.3})", pos.0, pos.1)),
+		("org", format!("({:.3},{:.3})", org.0, org.1)),
+		("fscx", format!("{:.4}", transform.scale.0 * 100.0)),
+		("fscy", format!("{:.4}", transform.scale.1 * 100.0)),
+		("frx", format!("{:.4}", transform.rotation[0])),
+		("fry", format!("{:.4}", transform.rotation[1])),
+		("frz", format!("{:.4}", transform.rotation[2])),
+		("fax", format!("{:.6}", transform.shear)),
+		("fay", "0".into()),
+	] {
+		result = ass_tags::etiket_yaz(&result, name, &value);
+	}
+	result
 }
 
 struct Surukleme {
@@ -690,6 +734,7 @@ struct Typeset {
 	frx: f64,
 	fry: f64,
 	xy_hazir: bool,
+	perspective: Option<PerspectiveEdit>,
 	xy_surukle: Option<(egui::Pos2, f64, f64)>,
 	hata: Option<String>,
 }
@@ -723,6 +768,7 @@ impl Typeset {
 			frx: 0.0,
 			fry: 0.0,
 			xy_hazir: false,
+			perspective: None,
 			xy_surukle: None,
 			hata: None,
 		}
@@ -744,6 +790,7 @@ impl Typeset {
 		self.clip_surukle = None;
 		self.vektor_surukle = None;
 		self.xy_surukle = None;
+		if let Some(edit) = &mut self.perspective { edit.drag = None; }
 		self.hata = None;
 		self.oniz_sifirla();
 	}
@@ -1461,6 +1508,7 @@ impl Drop for MacroExport {
 
 #[cfg(target_os = "android")]
 enum AndroidBelge {
+	LuaModule,
 	MacroOpen,
 	MacroSave(MacroExport),
 	Ac(SecimTur),
@@ -1664,6 +1712,9 @@ pub struct GridApp {
 	#[cfg(target_os = "android")]
 	macro_export: Option<MacroExport>,
 	lua_window: bool,
+	#[cfg(target_os = "android")]
+	module_name: String,
+	font_collector: Option<(u64, Vec<FontUsage>)>,
 	command_query: Option<String>,
 	handle: Option<c_int>,
 	rows: Vec<Row>,
@@ -1940,6 +1991,9 @@ impl GridApp {
 			#[cfg(target_os = "android")]
 			macro_export: None,
 			lua_window: false,
+			#[cfg(target_os = "android")]
+			module_name: String::new(),
+			font_collector: None,
 			command_query: None,
 			handle: None,
 			rows: Vec::new(),
@@ -2029,30 +2083,13 @@ impl GridApp {
 	/// sonrası indeks kaçmasını tek noktadan çözer)
 	fn yerles(&mut self) {
 		let Some(h) = self.handle else { return; };
-		let ev = unsafe { velnosub_abi_event_count(h) }.max(0);
-		let mut rows = Vec::with_capacity(ev as usize);
-		for i in 0..ev {
-			let times = line_times(h, i)
-				.unwrap_or_else(|e| format!("(zaman hatası: {e})"));
-			let text = line_text(h, i).unwrap_or_else(|e| format!("(hata: {e})"));
-			let mp = line_meta_parts(h, i).unwrap_or_default();
-			let (bir, son) = match times.split_once(" / ") {
-				Some((b, s)) => (b.to_string(), s.to_string()),
-				None => (times.clone(), String::new()),
-			};
-			// meta: [0]=class [1]=yorum [2]=katman [3]=stil [4]=oyuncu
-			// [5]=etki [6..8]=kenarlar
-			rows.push(Row {
-				bas: bir,
-				son,
-				text,
-				stil: mp.get(3).cloned().unwrap_or_default(),
-				oyuncu: mp.get(4).cloned().unwrap_or_default(),
-				etki: mp.get(5).cloned().unwrap_or_default(),
-				yorum: mp.get(1).map(|v| v == "1").unwrap_or(false),
-				katman: mp.get(2).and_then(|v| v.parse().ok()).unwrap_or(0),
-				kenarlar: std::array::from_fn(|i| mp.get(6 + i).and_then(|part| part.parse().ok()).unwrap_or_default()),
-			});
+		let mut rows = Vec::<Row>::new();
+		let result = unsafe {
+			velnosub_abi_read_rows(h, (&mut rows as *mut Vec<Row>).cast(), read_row)
+		};
+		if result != 0 {
+			self.note = last_error();
+			return;
 		}
 		self.rows = rows;
 		self.secili = self.secili.filter(|&i| i < self.rows.len());
@@ -2097,6 +2134,78 @@ impl GridApp {
 			unsafe { velnosub_abi_close(self.undo_s.remove(0).handle) };
 		}
 		Self::gecmisi_temizle(&mut self.redo_s);
+	}
+
+	fn open_font_collector(&mut self) {
+		let Some(handle) = self.handle else { return };
+		let mut entries = Vec::<FontUsage>::new();
+		let code = unsafe { velnosub_abi_collect_fonts(
+			handle, (&mut entries as *mut Vec<FontUsage>).cast(), report_font,
+		) };
+		if code == 0 {
+			self.font_collector = Some((self.current_revision, entries));
+		} else {
+			self.note = format!("Yazı tipleri taranamadı: {}", last_error());
+		}
+	}
+
+	fn font_collector_window(&mut self, ctx: &egui::Context) {
+		let Some((revision, entries)) = self.font_collector.take() else { return };
+		if revision != self.current_revision { return; }
+		let mut open = true;
+		let mut embed = false;
+		#[cfg(target_os = "android")]
+		let mut export = None;
+		let paths: std::collections::BTreeSet<_> = entries.iter()
+			.filter(|entry| entry.status == 1).map(|entry| entry.path.as_str()).collect();
+		egui::Window::new("Yazı tipi toplayıcı")
+			.open(&mut open)
+			.default_width((ctx.content_rect().width() - 36.0).clamp(220.0, 480.0))
+			.show(ctx, |ui| {
+				if entries.is_empty() { ui.label("Metin içeren altyazı satırı yok."); }
+				ScrollArea::vertical().max_height(ctx.content_rect().height() * 0.52).show(ui, |ui| {
+					for entry in &entries {
+						let bold = if entry.bold { " · kalın" } else { "" };
+						let italic = if entry.italic { " · italik" } else { "" };
+						let status = match entry.status {
+							1 => "Sistemde bulundu",
+							2 => "ASS içinde gömülü",
+							_ => "Bu yazı tipi veya biçimi bulunamadı",
+						};
+						ui.label(format!("{}{bold}{italic}", entry.family));
+						ui.label(RichText::new(status).weak());
+						#[cfg(target_os = "android")]
+						if entry.status == 1 && ui.small_button("Yazı tipini dışa aktar…").clicked() {
+							export = Some(entry.path.clone());
+						}
+						ui.separator();
+					}
+				});
+				embed = ui.add_enabled(!paths.is_empty() && self.belge_bicimi() == "ass",
+					egui::Button::new("Bulunan yazı tiplerini ASS’ye ekle")).clicked();
+			});
+		#[cfg(target_os = "android")]
+		if let Some(source) = export {
+			if let Some((name, extension)) = std::path::Path::new(&source).file_name()
+				.and_then(|file| file.to_str()).and_then(|file| file.rsplit_once('.')) {
+				self.saf_stage(name, extension, true, |path, _| {
+					std::fs::copy(&source, path).map(|_| ()).map_err(|error| error.to_string())
+				});
+			}
+		}
+		if embed && self.apply_document_edit("Yazı tipleri ASS’ye eklendi", |draft| {
+			for path in paths {
+				let path = CString::new(path).map_err(|error| error.to_string())?;
+				if unsafe { velnosub_abi_attach_font(draft, path.as_ptr()) } < 0 {
+					return Err(last_error());
+				}
+			}
+			Ok(())
+		}) {
+			self.open_font_collector();
+		} else if open {
+			self.font_collector = Some((revision, entries));
+		}
 	}
 
 	fn font_ekle(&mut self, filename: &str) {
@@ -2317,7 +2426,7 @@ impl GridApp {
 		let selected = egui::Window::new("Komut paleti").open(&mut open).show(ctx, |ui| {
 			ui.text_edit_singleline(&mut query);
 			let terms = query.to_lowercase();
-			let commands: [(&str, fn(&mut Self)); 18] = [
+			let commands: [(&str, fn(&mut Self)); 19] = [
 				("Yeni altyazı", Self::request_new_document),
 				("Altyazı aç", |app| app.tarayici_ac(SecimTur::Altyazi)),
 				("Video aç", |app| app.tarayici_ac(SecimTur::Video)),
@@ -2336,6 +2445,7 @@ impl GridApp {
 				("Stil yöneticisi", |app| app.stil_win = true),
 				("Otomasyon", |app| app.lua_window = true),
 				("Yazı tipi ekle", |app| app.tarayici_ac(SecimTur::Font)),
+				("Yazı tipi toplayıcı", Self::open_font_collector),
 			];
 			let mut selected = None;
 			for (name, action) in commands {
@@ -2373,7 +2483,12 @@ impl GridApp {
 				source.to_owned()
 			};
 			let source = CString::new(code).map_err(|err| err.to_string())?;
-			let shim = CString::new(include_str!("../../tools/cross/velnosub-aegisub.lua")).unwrap();
+			let mut shim = String::from("aegisub.__mobile_context = {script = \"");
+			use std::fmt::Write;
+			for byte in path.bytes() { write!(shim, "\\{byte:03}").unwrap(); }
+			shim.push_str("\"}\n");
+			shim.push_str(include_str!("../../tools/cross/velnosub-aegisub.lua"));
+			let shim = CString::new(shim).unwrap();
 			let mut buf = vec![0u8; 16384];
 			let length = unsafe {
 				velnosub_abi_list_macros(shim.as_ptr(), source.as_ptr(), buf.as_mut_ptr().cast(), buf.len() as c_int)
@@ -2406,6 +2521,38 @@ impl GridApp {
 		self.lua_window = true;
 	}
 
+	#[cfg(target_os = "android")]
+	fn import_lua_module(&mut self, filename: &str) {
+		let result = (|| -> Result<(), String> {
+			let namespace = self.module_name.trim();
+			if !namespace.split('.').all(|part| !part.is_empty()
+				&& part.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')) {
+				return Err("Geçerli bir Lua modül adı yaz".into());
+			}
+			let kind = std::path::Path::new(filename).extension().and_then(|extension| extension.to_str())
+				.filter(|kind| matches!(*kind, "lua" | "moon" | "so"))
+				.ok_or("Bir .lua, .moon veya Android .so dosyası seç")?;
+			let root = std::env::var_os("VELNOSUB_MODULE_DIR").ok_or("Modül dizini açılamadı")?;
+			let target = std::path::PathBuf::from(root).join(format!("{}.{}", namespace.replace('.', "/"), kind));
+			let parent = target.parent().unwrap();
+			std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+			let mut input = std::fs::File::open(filename).map_err(|error| error.to_string())?;
+			let mut out = std::fs::OpenOptions::new().create_new(true).write(true).open(&target)
+				.map_err(|error| format!("{namespace}: {error}"))?;
+			if let Err(error) = std::io::copy(&mut input, &mut out) {
+				drop(out);
+				let _ = std::fs::remove_file(&target);
+				return Err(error.to_string());
+			}
+			Ok(())
+		})();
+		Self::remove_saf_stage(std::path::Path::new(filename));
+		self.note = match result {
+			Ok(()) => format!("{} modülü yüklendi", self.module_name.trim()),
+			Err(error) => format!("Modül yüklenemedi: {error}"),
+		};
+	}
+
 	fn lua_yonet(&mut self, ctx: &egui::Context) {
 		enum Action {
 			Macro(String, CString, String),
@@ -2421,6 +2568,14 @@ impl GridApp {
 			if ui.button("Lua / MoonScript dosyası aç…").clicked() {
 				self.tarayici_ac(SecimTur::Lua);
 			}
+			#[cfg(target_os = "android")]
+			ui.collapsing("Lua modülü ekle", |ui| {
+				ui.add(TextEdit::singleline(&mut self.module_name)
+					.hint_text("Örnek modül adı: l0.DependencyControl"));
+				if ui.add_enabled(!self.module_name.trim().is_empty(), egui::Button::new("Modül dosyasını seç…")).clicked() {
+					self.android_belge_sec(AndroidBelge::LuaModule, 11, "", "");
+				}
+			});
 			if ui.button("Ana harf").clicked() {
 				self.makro_uygula();
 			}
@@ -3439,6 +3594,7 @@ impl GridApp {
 			self.ayar_win = ap;
 		}
 		self.stil_penceresi(ui);
+		self.font_collector_window(ui.ctx());
 		self.ozellik_penceresi(ui);
 	}
 
@@ -4282,7 +4438,13 @@ impl GridApp {
 			if let AndroidBelge::Kaydet(path, _) = &belge {
 				Self::remove_saf_stage(path);
 			}
-			self.note = if status == 2 { "dosya işlemi iptal edildi" } else { "dosya okunamadı veya yazılamadı" }.into();
+			self.note = if status == 2 {
+				"Dosya işlemi iptal edildi".into()
+			} else {
+				let detail = CStr::from_bytes_until_nul(&buf).unwrap().to_string_lossy();
+				if detail.is_empty() { "Dosya okunamadı veya yazılamadı".into() }
+				else { format!("Dosya işlemi başarısız: {detail}") }
+			};
 			if status == 2 && matches!(belge, AndroidBelge::MacroOpen) {
 				if let Some(form) = self.macro_form.take() { self.submit_macro_form(form, 1); }
 			}
@@ -4290,6 +4452,7 @@ impl GridApp {
 		}
 		let path = CStr::from_bytes_until_nul(&buf).unwrap().to_string_lossy();
 		match belge {
+			AndroidBelge::LuaModule => self.import_lua_module(&path),
 			AndroidBelge::Ac(SecimTur::Altyazi) => {
 				if let Err(e) = self.belge_ac(&path) { self.note = e; }
 			}
@@ -4762,6 +4925,7 @@ impl GridApp {
 					(Arac::Clip, "Clip"),
 					(Arac::Vektor, "Vektör"),
 					(Arac::XY, "XY"),
+					(Arac::Perspektif, "Perspektif"),
 				] {
 					if su.selectable_label(arac == Some(a), ad).clicked() {
 						if let Some(t) = self.typeset.as_mut() {
@@ -4957,6 +5121,9 @@ impl GridApp {
 				return;
 			};
 			if t.metin != metin {
+				if t.perspective.as_ref().is_some_and(|edit| edit.text != metin) {
+					t.perspective = None;
+				}
 				t.gecici = None;
 				t.surukleme = None;
 				t.clip_surukle = None;
@@ -5095,6 +5262,38 @@ impl GridApp {
 				bb.right_bottom(),
 				bb.left_bottom(),
 			];
+			if t.arac == Arac::Perspektif && t.perspective.is_none() {
+				let rotated = ["frx", "fry", "frz", "fr", "fax", "fay"].into_iter().any(|tag| {
+					ass_tags::etiket_al(&metin, tag).is_some_and(|value| {
+						sayilar_al(&value).first().is_some_and(|angle| angle.abs() > 0.001)
+					})
+				});
+				let animated = ["move", "t"].into_iter().any(|tag| ass_tags::etiket_al(&metin, tag).is_some());
+				if rotated || animated {
+					t.hata = Some("Perspektifi başlatmak için düz, hareketsiz bir satır seç".into());
+				} else {
+					let quad = tutamaclar.map(|p| crate::visual_geom::ekran_to_ass(p.x, p.y, &e));
+					let width = quad[1].0 - quad[0].0;
+					let height = quad[3].1 - quad[0].1;
+					let alignment = hiza_ankraj(bb, hiza);
+					let anchor = pos_ass.unwrap_or_else(|| crate::visual_geom::ekran_to_ass(alignment.x, alignment.y, &e));
+					let scale = |tag, fallback| ass_tags::etiket_al(&metin, tag)
+						.and_then(|value| sayilar_al(&value).first().copied())
+						.filter(|&value| value > 0.0).unwrap_or(fallback);
+					t.perspective = Some(PerspectiveEdit {
+						quad,
+						size: (width * 100.0 / scale("fscx", stil_fscx),
+							height * 100.0 / scale("fscy", stil_fscy)),
+						anchor: ((anchor.0 - quad[0].0) / width, (anchor.1 - quad[0].1) / height),
+						text: metin.clone(),
+						drag: None,
+					});
+				}
+			}
+			let perspective_points = |quad: [(f64, f64); 4]| quad.map(|(x, y)| {
+				let (x, y) = crate::visual_geom::ass_to_ekran(x, y, &e);
+				egui::pos2(x, y)
+			});
 			if t.arac == Arac::Clip && !t.clip_hazir {
 				t.clip_hazir = true;
 				match clip_dik_oku(&metin) {
@@ -5276,6 +5475,14 @@ impl GridApp {
 								}
 							}
 						}
+						Arac::Perspektif => {
+							if let Some(edit) = &mut t.perspective {
+								edit.drag = perspective_points(edit.quad).iter()
+									.enumerate().filter(|(_, point)| point.distance(p) <= 24.0)
+									.min_by(|(_, a), (_, b)| a.distance(p).total_cmp(&b.distance(p)))
+									.map(|(index, _)| index);
+							}
+						}
 						Arac::XY => {
 							if bb.expand(8.0).contains(p) {
 								t.xy_surukle =
@@ -5396,6 +5603,18 @@ impl GridApp {
 								}
 							}
 						}
+						Arac::Perspektif => {
+							if let Some(edit) = &mut t.perspective {
+								if let Some(index) = edit.drag {
+									let mut quad = edit.quad;
+									quad[index] = crate::visual_geom::ekran_to_ass(p.x, p.y, &e);
+									if let Some(transform) = crate::perspective::solve_quad(quad, edit.size, edit.anchor, 312.5) {
+										edit.quad = quad;
+										t.gecici = Some(perspective_text(&metin, transform));
+									}
+								}
+							}
+						}
 						Arac::XY => {
 							if let Some((bas, fx, fy)) = t.xy_surukle {
 								let dx = (p.x - bas.x) as f64;
@@ -5488,6 +5707,14 @@ impl GridApp {
 				if t.vektor_surukle.take().is_some() {
 					if let Some(y) = t.gecici.clone() {
 						out = Some(y);
+					}
+				}
+				if let Some(edit) = &mut t.perspective {
+					if edit.drag.take().is_some() {
+						if let Some(text) = t.gecici.take() {
+							edit.text = text.clone();
+							out = Some(text);
+						}
 					}
 				}
 				if t.xy_surukle.take().is_some() {
@@ -5796,6 +6023,17 @@ impl GridApp {
 								11.0,
 								egui::Stroke::new(1.2, sari),
 							);
+						}
+					}
+				}
+				Arac::Perspektif => {
+					if let Some(edit) = &t.perspective {
+						let corners = perspective_points(edit.quad);
+						let color = egui::Color32::from_rgb(110, 190, 255);
+						for index in 0..4 {
+							ciz.line_segment([corners[index], corners[(index + 1) % 4]],
+								egui::Stroke::new(1.5, color));
+							ciz.circle_filled(corners[index], 6.0, color);
 						}
 					}
 				}
@@ -8102,9 +8340,11 @@ impl GridApp {
 				});
 			}
 			Sekme::Dizgi => {
-				if ui.add(egui::Button::new("Stil yöneticisi…").min_size(egui::vec2(0.0, 44.0))).clicked() {
-					self.stil_win = true;
-				}
+				ui.horizontal_wrapped(|ui| {
+					ui.spacing_mut().interact_size.y = 44.0;
+					if ui.button("Stil yöneticisi…").clicked() { self.stil_win = true; }
+					if ui.button("Yazı tipi toplayıcı…").clicked() { self.open_font_collector(); }
+				});
 				if self.video.is_some() {
 					ScrollArea::vertical().id_salt("mobile-typeset").show(ui, |ui| {
 						self.video_icerik(ui, true, false);
@@ -8136,10 +8376,7 @@ impl GridApp {
 				};
 				let opened = OpenedVideo(Some(document_io_result(h, "Video dosyası açılamadı")?));
 				let (width, height, _, _) = video_geom(h)?;
-				let pixels = video_kare(h, 0)?;
-				if pixels.len() != width * height * 4 {
-					return Err("İlk video karesi okunamadı".into());
-				}
+				let pixels = video_kare(h, 0, width, height)?;
 				Ok(ReadyVideo { opened, path: input, first_frame: bgra_to_image(&pixels, width, height) })
 			});
 			let _ = send.send(result);

@@ -16,8 +16,12 @@ local function parent_dir(path)
 end
 
 local script_dir = parent_dir(context.script)
+local user_modules = os.getenv("VELNOSUB_MODULE_DIR")
 if script_dir then
 	package.path = script_dir .. "/?.lua;" .. script_dir .. "/?/init.lua;" .. package.path
+end
+if user_modules then
+	package.cpath = user_modules .. "/?.so;" .. user_modules .. "/lib?.so;" .. package.cpath
 end
 
 ffi.cdef[[
@@ -1058,22 +1062,26 @@ end
 -- (upstream autoload scriptleri bu konvansiyonu kullanıyor)
 function include(ad)
 	local kurulu = os.getenv("VELNOSUB_AEGIINC") or "share/lua/inc"
-	for d in tostring(kurulu):gmatch("[^:;]+") do
-		local yol = d .. "/" .. tostring(ad)
-		local ff = io.open(yol, "rb")
-		if ff then
-			local metin = ff:read("*a") or ""
-			ff:close()
-			-- BOM (EF BB BF) yut
-			if metin:sub(1, 3) == "\239\187\191" then
-				metin = metin:sub(4)
+	local roots = { script_dir or false, user_modules or false }
+	for root in kurulu:gmatch("[^:;]+") do roots[#roots + 1] = root end
+	for _, d in ipairs(roots) do
+		if d then
+			local yol = d .. "/" .. tostring(ad)
+			local ff = io.open(yol, "rb")
+			if ff then
+				local metin = ff:read("*a") or ""
+				ff:close()
+				-- BOM (EF BB BF) yut
+				if metin:sub(1, 3) == "\239\187\191" then
+					metin = metin:sub(4)
+				end
+				local yuk, hata = loadstring(metin, "@" .. tostring(ad))
+				if not yuk then
+					error("include hatası (" .. ad .. "): " .. tostring(hata), 2)
+				end
+				yuk()
+				return true
 			end
-			local yuk, hata = loadstring(metin, "@" .. tostring(ad))
-			if not yuk then
-				error("include hatası (" .. ad .. "): " .. tostring(hata), 2)
-			end
-			yuk()
-			return true
 		end
 	end
 	error("include yok: " .. tostring(ad) .. " (" .. kurulu .. ")")
