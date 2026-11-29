@@ -15,23 +15,34 @@ pub mod visual_geom;
 mod perspective;
 mod video_metadata;
 mod spelling;
+#[cfg(windows)]
+mod windows;
 
 use eframe::egui;
 use egui::ViewportBuilder;
 
 /// VELNOSUB_OPEN / VELNOSUB_SAVE ortam değişkenlerinden koşum — host bin.
 pub fn calistir_env() {
-	let open = std::env::var("VELNOSUB_OPEN").ok();
+	#[cfg(windows)]
+	if let Err(error) = windows::prepare() {
+		windows::error(&error.to_string());
+		return;
+	}
+	let open = std::env::var("VELNOSUB_OPEN").ok()
+		.or_else(|| std::env::args_os().nth(1).map(|file| file.to_string_lossy().into_owned()));
 	let save = std::env::var("VELNOSUB_SAVE").ok();
 	calistir(open, save);
 }
 
 /// Açıkça yollu koşum: open altyazı yolu, save Kayıt hedefi.
 pub fn calistir(open: Option<String>, save: Option<String>) {
-	let viewport = ViewportBuilder::default()
-		.with_inner_size([440.0, 320.0])
-		.with_min_inner_size([300.0, 240.0])
-		.with_title("velnosub");
+	let (size, minimum) = if cfg!(windows) {
+		([1280.0, 810.0], [720.0, 470.0])
+	} else {
+		([440.0, 320.0], [300.0, 240.0])
+	};
+	let viewport = ViewportBuilder::default().with_inner_size(size)
+		.with_min_inner_size(minimum).with_title("Velnosub");
 	let options = eframe::NativeOptions {
 		viewport,
 		..Default::default()
@@ -90,6 +101,8 @@ fn kos(
 	) {
 		#[cfg(target_os = "android")]
 		not_yaz(&format!("A3 run_native HATA: {e}"));
+		#[cfg(windows)]
+		windows::error(&e.to_string());
 		eprintln!("eframe error: {e}");
 	}
 	#[cfg(target_os = "android")]

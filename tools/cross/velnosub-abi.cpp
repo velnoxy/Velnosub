@@ -19,7 +19,13 @@
 #include "ass_style_storage.h"
 #include <ass/ass.h>
 #include <cstdio>
+#ifdef _WIN32
+#include <io.h>
+#include <windows.h>
+#include <mmsystem.h>
+#else
 #include <unistd.h>
+#endif
 #ifdef VELNOSUB_ABI_LUAJIT
 #include <lua.hpp>
 #include <libaegisub/lua/modules.h>
@@ -128,8 +134,61 @@ int g_next = 1;
 std::map<int, std::unique_ptr<Ctx>> g_ctx;
 thread_local std::string g_last_error;
 
+agi::fs::path utf8_path(const char *path) {
+	return agi::fs::path(std::filesystem::u8path(path).native());
+}
+
+std::FILE *open_file(const char *path, bool write = false) {
+#ifdef _WIN32
+	return _wfopen(utf8_path(path).c_str(), write ? L"wb" : L"rb");
+#else
+	return std::fopen(path, write ? "wb" : "rb");
+#endif
+}
+
+int64_t seek_file(std::FILE *file, int64_t offset, int origin) {
+#ifdef _WIN32
+	return _fseeki64(file, offset, origin);
+#else
+	return fseeko(file, offset, origin);
+#endif
+}
+
+int64_t tell_file(std::FILE *file) {
+#ifdef _WIN32
+	return _ftelli64(file);
+#else
+	return ftello(file);
+#endif
+}
+
+void delete_file(const char *path) {
+#ifdef _WIN32
+	try { _wremove(utf8_path(path).c_str()); } catch (...) {}
+#else
+	std::remove(path);
+#endif
+}
+
+std::FILE *open_audio_cache(std::string &path) {
+#ifdef _WIN32
+	wchar_t target[MAX_PATH];
+	auto directory = utf8_path(path.c_str()).parent_path();
+	if (directory.empty()) directory = L".";
+	if (!GetTempFileNameW(directory.c_str(), L"vls", 0, target)) return nullptr;
+	path = std::filesystem::path(target).u8string();
+	return open_file(path.c_str(), true);
+#else
+	int fd = mkstemp(path.data());
+	if (fd < 0) return nullptr;
+	auto file = fdopen(fd, "wb");
+	if (!file) close(fd);
+	return file;
+#endif
+}
+
 std::string read_all(std::string const& p) {
-	std::ifstream in(p, std::ios::binary);
+	std::ifstream in(std::filesystem::u8path(p), std::ios::binary);
 	return std::string(std::istreambuf_iterator<char>{in},
 	                   std::istreambuf_iterator<char>{});
 }
@@ -145,7 +204,7 @@ int g_vnext = 0;
 struct AudioWave {
 	std::string yol;                      // ham s16 PCM yolu (oynatma yeniden açar)
 	bool gecici = false;
-	~AudioWave() { if (gecici) std::remove(yol.c_str()); }
+	~AudioWave() { if (gecici) delete_file(yol.c_str()); }
 	int rate = 48000, ch = 2;
 	int64_t toplam_ornek = 0;             // kare sayısı (her kare ch örnek)
 	int64_t kova_ornekleme = 256;         // harita parçacığı (kare)
@@ -153,7 +212,7 @@ struct AudioWave {
 };
 
 std::mutex g_audio_mutex;
-std::map<int, std::unique_ptr<AudioWave>> g_audio;
+std::map<int, std::shared_ptr<AudioWave>> g_audio;
 int g_anext = 0;
 
 // ---- P7.1: spektrogram FFT'si — Aegisub src/fft.cpp'nin bağımsız, 256
@@ -268,6 +327,14 @@ struct AudioPlayer final : oboe::AudioStreamDataCallback, oboe::AudioStreamError
 
 extern "C" {
 
+#ifdef _WIN32
+int velnosub_abi_set_environment(const char *name, const char *value) {
+	try {
+		return _wputenv_s(utf8_path(name).c_str(), utf8_path(value).c_str());
+	} catch (...) { return -1; }
+}
+#endif
+
 int velnosub_abi_init(const char *config_json_path) {
 	if (g_ready) return 0;
 	try {
@@ -301,7 +368,7 @@ int velnosub_abi_open_encoding(const char *in_path, const char *encoding) {
 	if (!in_path || !encoding || !*encoding) { set_err("dosya veya kodlama belirtilmedi"); return -1; }
 	try {
 		auto ctx = std::make_unique<Ctx>();
-		agi::fs::path const in(in_path);
+		auto const in = utf8_path(in_path);
 		ctx->reader = SubtitleFormat::GetReader(in, encoding);
 		if (!ctx->reader) { set_err("okuyucu bulunamadı: " + std::string(in_path)); return -1; }
 		ctx->reader->ReadFile(&ctx->file, in, agi::vfr::Framerate(), encoding);
@@ -388,11 +455,11 @@ static bool load_macro(lua_State *lua, const char *shim, const char *script, int
 	luaL_dostring(lua, "os.execute = nil; io.popen = nil");
 	std::vector<agi::fs::path> includes;
 	if (auto *include_dir = std::getenv("VELNOSUB_AEGIINC"))
-		includes.emplace_back(include_dir);
+		includes.emplace_back(utf8_path(include_dir));
 	if (auto *modules = std::getenv("VELNOSUB_MODULE_DIR"))
-		includes.emplace_back(modules);
+		includes.emplace_back(utf8_path(modules));
 	if (auto *user_dir = std::getenv("VELNOSUB_SCRIPT_DIR"))
-		includes.emplace_back(user_dir);
+		includes.emplace_back(utf8_path(user_dir));
 	for (auto candidate : {"automation/include", "../automation/include"}) {
 		if (agi::fs::FileExists(agi::fs::path(candidate) / "moonscript.lua"))
 			includes.emplace_back(candidate);
@@ -665,7 +732,7 @@ int velnosub_abi_edit_first(int h, const char *text) {
 int velnosub_abi_save(int h, const char *out_path) {
 	if (!g_ctx.count(h)) { set_err("tanımsız tutamaç"); return -1; }
 	try {
-		agi::fs::path const out(out_path);
+		auto const out = utf8_path(out_path);
 		const SubtitleFormat *writer = SubtitleFormat::GetWriter(out);
 		if (!writer) { set_err("yazıcı bulunamadı: " + std::string(out_path)); return -1; }
 		writer->WriteFile(&g_ctx.at(h)->file, out, agi::vfr::Framerate(), "utf-8");
@@ -680,7 +747,7 @@ int velnosub_abi_reload_count(int h, const char *out_path) {
 	if (!g_ctx.count(h)) { set_err("tanımsız tutamaç"); return -1; }
 	try {
 		AssFile reloaded;
-		g_ctx.at(h)->reader->ReadFile(&reloaded, agi::fs::path(out_path),
+		g_ctx.at(h)->reader->ReadFile(&reloaded, utf8_path(out_path),
 		                              agi::vfr::Framerate(), "utf-8");
 		return static_cast<int>(reloaded.Events.size());
 	}
@@ -1371,7 +1438,7 @@ int velnosub_abi_catalog_store(int h, int index, const char *path) {
 			throw std::runtime_error("kaydedilecek stil bulunamadı");
 		auto const& source = *std::next(styles.begin(), index);
 		AssStyleStorage catalog;
-		catalog.Load(agi::fs::path(path));
+		catalog.Load(utf8_path(path));
 		if (auto existing = catalog.GetStyle(source.name))
 			*existing = source;
 		else
@@ -1389,7 +1456,7 @@ int velnosub_abi_catalog_import(int h, const char *path) {
 	try {
 		auto &file = g_ctx.at(h)->file;
 		AssStyleStorage catalog;
-		catalog.Load(agi::fs::path(path));
+		catalog.Load(utf8_path(path));
 		if (catalog.size() == 0)
 			throw std::runtime_error("depoda okunabilir stil bulunamadı");
 		catalog.ReplaceIntoFile(file);
@@ -2033,7 +2100,7 @@ int velnosub_abi_video_open_cancel(const char *path, VideoCancel cancel, const v
 	if (!path || !*path) { set_err("video yolu boş"); return -1; }
 	try {
 		VideoIndexRunner runner(cancel, state);
-		auto prov = VideoProviderFactory::GetProvider(agi::fs::path(path), std::string(), &runner);
+		auto prov = VideoProviderFactory::GetProvider(utf8_path(path), std::string(), &runner);
 		if (!prov) { set_err("video okuyucu bulunamadı: " + std::string(path)); return -1; }
 		std::lock_guard<std::mutex> lock(g_video_mutex);
 		int h = ++g_vnext;
@@ -2184,7 +2251,7 @@ int velnosub_abi_collect_fonts(int h, void *data, ReportFont report) {
 		auto scan_file = [&](std::filesystem::path const &path) {
 			auto extension = boost::to_lower_copy(path.extension().string());
 			if (extension != ".ttf" && extension != ".otf" && extension != ".ttc" && extension != ".otc") return;
-			const auto filename = path.string();
+			const auto filename = path.u8string();
 			for (FT_Long index = 0;; ++index) {
 				FT_Face face = nullptr;
 				if (FT_New_Face(ft, filename.c_str(), index, &face)) break;
@@ -2198,6 +2265,8 @@ int velnosub_abi_collect_fonts(int h, void *data, ReportFont report) {
 		std::vector<std::filesystem::path> roots;
 #ifdef __ANDROID__
 		roots = {"/system/fonts", "/product/fonts", "/system_ext/fonts"};
+#elif defined(_WIN32)
+		if (auto home = _wgetenv(L"WINDIR")) roots.emplace_back(std::filesystem::path(home) / "Fonts");
 #else
 		roots = {"/usr/share/fonts", "/usr/local/share/fonts"};
 		if (auto home = std::getenv("HOME")) roots.emplace_back(std::filesystem::path(home) / ".local/share/fonts");
@@ -2246,7 +2315,7 @@ int velnosub_abi_attach_font(int h, const char *filename) {
 			set_err("font dosyası okunamadı");
 			return -1;
 		}
-		file.Attachments.emplace_back(agi::fs::path(filename), AssEntryGroup::FONT);
+		file.Attachments.emplace_back(utf8_path(filename), AssEntryGroup::FONT);
 		return 0;
 	}
 	catch (agi::Exception const& e) { set_err(e.GetMessage()); }
@@ -2296,11 +2365,11 @@ using CancelAudio = int (*)(const void *);
 static int ses_pcm_kayit_ekle(const char *path, int rate, int ch,
                               bool gecici = false, CancelAudio cancel = nullptr,
                               const void *cancel_state = nullptr) {
-	std::FILE *f = std::fopen(path, "rb");
+	std::FILE *f = open_file(path);
 	if (!f) { set_err("ses dosyası açılamadı: " + std::string(path)); return -1; }
-	std::fseek(f, 0, SEEK_END);
-	long baytlar = std::ftell(f);
-	std::fseek(f, 0, SEEK_SET);
+	seek_file(f, 0, SEEK_END);
+	int64_t baytlar = tell_file(f);
+	seek_file(f, 0, SEEK_SET);
 	int64_t toplam = (int64_t)baytlar / (2LL * ch);
 	if (toplam <= 0) {
 		std::fclose(f);
@@ -2434,14 +2503,8 @@ static int ses_dosya_ac(const char *in_path, CancelAudio cancel, const void *can
 			set_err("resamplama kurulumu başarısız");
 			break;
 		}
-		int fd = mkstemp(onbellek.data());
-		if (fd < 0) { set_err("ses önbelleği oluşturulamadı"); break; }
-		cik = fdopen(fd, "wb");
-		if (!cik) {
-			close(fd);
-			set_err("ses önbelleği açılamadı");
-			break;
-		}
+		cik = open_audio_cache(onbellek);
+		if (!cik) { set_err("ses önbelleği oluşturulamadı"); break; }
 		pkt = av_packet_alloc();
 		frm = av_frame_alloc();
 		if (!pkt || !frm) { set_err("ffmpeg tamponları kurulamadı"); break; }
@@ -2500,13 +2563,13 @@ static int ses_dosya_ac(const char *in_path, CancelAudio cancel, const void *can
 	avformat_close_input(&fmt);
 	if (cik) std::fclose(cik);
 	if (!tamam) {
-		std::remove(onbellek.c_str());
+		delete_file(onbellek.c_str());
 		return -1;
 	}
 	int h = ses_pcm_kayit_ekle(onbellek.c_str(), hedef_rate, hedef_ch,
 	                           true, cancel, cancel_state);
 	if (h < 0)
-		std::remove(onbellek.c_str());
+		delete_file(onbellek.c_str());
 	return h;
 }
 
@@ -2604,7 +2667,7 @@ extern "C" int velnosub_abi_subtitle_examine(const char *in_path) {
 			set_err("kutu açılamadı (ffmpeg): " + std::string(in_path));
 			break;
 		}
-		cik = std::fopen(tsv.c_str(), "wb");
+		cik = open_file(tsv.c_str(), true);
 		if (!cik) {
 			set_err("akış listesi yazılamaz: " + tsv);
 			break;
@@ -2714,10 +2777,10 @@ extern "C" int velnosub_abi_subtitle_extract(
 			break;
 		}
 		if (st->codecpar->codec_id == AV_CODEC_ID_ASS &&
-		    agi::fs::path(dest).extension() == ".ass") {
+		    utf8_path(dest).extension() == ".ass") {
 			int rc = ass_akisini_yaz(fmt, st, dest);
 			avformat_close_input(&fmt);
-			if (rc < 0) std::remove(dest);
+			if (rc < 0) delete_file(dest);
 			return rc;
 		}
 		const AVCodec *co = avcodec_find_decoder(st->codecpar->codec_id);
@@ -2732,7 +2795,7 @@ extern "C" int velnosub_abi_subtitle_extract(
 			set_err(std::string("altyazı çözücüsü açılamadı: ") + co->name);
 			break;
 		}
-		cik = std::fopen(dest, "wb");
+		cik = open_file(dest, true);
 		if (!cik) {
 			set_err("srt yazılamaz: " + std::string(dest));
 			break;
@@ -2795,7 +2858,7 @@ extern "C" int velnosub_abi_subtitle_extract(
 	avformat_close_input(&fmt);
 	if (cik) std::fclose(cik);
 	if (!tamam) {
-		std::remove(dest);
+		delete_file(dest);
 		return -1;
 	}
 	return olay;
@@ -2877,7 +2940,7 @@ int velnosub_abi_audio_spectrum(int h, int64_t d0, int64_t adet,
 		return -1;
 	}
 	if (a.yol.empty()) { set_err("ses yolu boş (kolu kapat-aç)"); return -1; }
-	std::FILE *f = std::fopen(a.yol.c_str(), "rb");
+	std::FILE *f = open_file(a.yol.c_str());
 	if (!f) { set_err("ses dosyası açılamadı: " + a.yol); return -1; }
 
 	static Fft256Tablari const tablo;
@@ -2887,7 +2950,7 @@ int velnosub_abi_audio_spectrum(int h, int64_t d0, int64_t adet,
 		int64_t const bas = d0 + (int64_t)col * adet / cols;
 		std::fill(ham.begin(), ham.end(), (int16_t)0);
 		if (bas < a.toplam_ornek) {
-			if (std::fseek(f, (long)(bas * 2LL * a.ch), SEEK_SET) == 0)
+			if (seek_file(f, bas * 2LL * a.ch, SEEK_SET) == 0)
 				std::fread(ham.data(), sizeof(int16_t),
 				           (size_t)kFftN * (size_t)a.ch, f);
 		}
@@ -3046,6 +3109,154 @@ int velnosub_abi_audio_stop(int h) {
 	ses_kes_kilitli(h);
 	return 0;
 }
+#elif defined(_WIN32)
+struct WindowsPlayback {
+	std::shared_ptr<AudioWave> audio;
+	int64_t start;
+	int64_t count;
+	std::atomic<int64_t> position;
+	std::atomic<int> state{4};
+	std::atomic<bool> cancelled{false};
+};
+
+static std::map<int, std::shared_ptr<WindowsPlayback>> g_windows_audio;
+static std::mutex g_windows_audio_mutex;
+
+static bool play_pcm(WindowsPlayback &playback) {
+	auto &audio = *playback.audio;
+	std::unique_ptr<std::FILE, decltype(&std::fclose)> stream(open_file(audio.yol.c_str()), &std::fclose);
+	if (!stream || seek_file(stream.get(), playback.start * audio.ch * 2, SEEK_SET)) return false;
+
+	struct Buffer {
+		WAVEHDR header{};
+		std::vector<char> bytes;
+	};
+	Buffer buffers[3];
+	const auto chunk = std::max(audio.rate / 25, 1);
+	for (auto &buffer : buffers) {
+		buffer.bytes.resize(static_cast<size_t>(chunk) * audio.ch * 2);
+		buffer.header.lpData = buffer.bytes.data();
+	}
+
+	auto event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+	if (!event) return false;
+	WAVEFORMATEX format{};
+	format.wFormatTag = WAVE_FORMAT_PCM;
+	format.nChannels = static_cast<WORD>(audio.ch);
+	format.nSamplesPerSec = audio.rate;
+	format.wBitsPerSample = 16;
+	format.nBlockAlign = format.nChannels * 2;
+	format.nAvgBytesPerSec = format.nSamplesPerSec * format.nBlockAlign;
+	HWAVEOUT device = nullptr;
+	if (waveOutOpen(&device, WAVE_MAPPER, &format, reinterpret_cast<DWORD_PTR>(event), 0, CALLBACK_EVENT) != MMSYSERR_NOERROR) {
+		CloseHandle(event);
+		return false;
+	}
+
+	int64_t remaining = playback.count;
+	bool good = true;
+	playback.state.store(0);
+	while (good && !playback.cancelled.load()) {
+		bool pending = false;
+		for (auto &buffer : buffers) {
+			auto &header = buffer.header;
+			if (header.dwFlags & WHDR_INQUEUE) {
+				pending = true;
+				continue;
+			}
+			if (header.dwFlags & WHDR_PREPARED)
+				waveOutUnprepareHeader(device, &header, sizeof(header));
+			if (!remaining) continue;
+			auto frames = static_cast<size_t>(std::min<int64_t>(remaining, chunk));
+			if (std::fread(buffer.bytes.data(), format.nBlockAlign, frames, stream.get()) != frames) {
+				good = false;
+				break;
+			}
+			header.dwBufferLength = static_cast<DWORD>(frames * format.nBlockAlign);
+			if (waveOutPrepareHeader(device, &header, sizeof(header)) != MMSYSERR_NOERROR ||
+			    waveOutWrite(device, &header, sizeof(header)) != MMSYSERR_NOERROR) {
+				good = false;
+				break;
+			}
+			remaining -= frames;
+			pending = true;
+		}
+		MMTIME position{};
+		position.wType = TIME_SAMPLES;
+		if (waveOutGetPosition(device, &position, sizeof(position)) == MMSYSERR_NOERROR) {
+			if (position.wType == TIME_SAMPLES)
+				playback.position.store(playback.start + position.u.sample);
+			else if (position.wType == TIME_BYTES)
+				playback.position.store(playback.start + position.u.cb / format.nBlockAlign);
+		}
+		if (!pending) break;
+		WaitForSingleObject(event, 20);
+	}
+	waveOutReset(device);
+	for (auto &buffer : buffers)
+		if (buffer.header.dwFlags & WHDR_PREPARED)
+			waveOutUnprepareHeader(device, &buffer.header, sizeof(buffer.header));
+	waveOutClose(device);
+	CloseHandle(event);
+	return good;
+}
+
+int velnosub_abi_audio_stop(int handle) {
+	std::lock_guard<std::mutex> lock(g_windows_audio_mutex);
+	auto entry = g_windows_audio.find(handle);
+	if (entry != g_windows_audio.end()) {
+		entry->second->cancelled.store(true);
+		g_windows_audio.erase(entry);
+	}
+	return 0;
+}
+
+int velnosub_abi_audio_play(int handle, int64_t start, int64_t count) {
+	std::lock_guard<std::mutex> lock(g_audio_mutex);
+	auto audio = g_audio.find(handle);
+	if (audio == g_audio.end() || start < 0 || count <= 0 || start > audio->second->toplam_ornek ||
+	    count > audio->second->toplam_ornek - start) {
+		set_err("Oynatma aralığı geçersiz");
+		return -1;
+	}
+	velnosub_abi_audio_stop(handle);
+	try {
+		auto playback = std::make_shared<WindowsPlayback>();
+		playback->audio = audio->second;
+		playback->start = start;
+		playback->count = count;
+		playback->position.store(start);
+		{
+			std::lock_guard<std::mutex> playing_lock(g_windows_audio_mutex);
+			g_windows_audio.emplace(handle, playback);
+		}
+		std::thread([playback] {
+			bool ok = false;
+			try { ok = play_pcm(*playback); } catch (...) {}
+			if (ok && !playback->cancelled.load())
+				playback->position.store(playback->start + playback->count);
+			playback->state.store(ok ? 1 : 2);
+		}).detach();
+		return 0;
+	} catch (std::exception const& error) {
+		velnosub_abi_audio_stop(handle);
+		set_err(error.what());
+		return -1;
+	}
+}
+
+int velnosub_abi_audio_state(int handle) {
+	std::lock_guard<std::mutex> lock(g_windows_audio_mutex);
+	auto entry = g_windows_audio.find(handle);
+	return entry == g_windows_audio.end() ? -1 : entry->second->state.load();
+}
+
+int64_t velnosub_abi_audio_position(int handle) {
+	std::lock_guard<std::mutex> lock(g_windows_audio_mutex);
+	auto entry = g_windows_audio.find(handle);
+	return entry == g_windows_audio.end() || entry->second->state.load() == 2
+		? -1 : entry->second->position.load();
+}
 #else
 int velnosub_abi_audio_play(int, int64_t, int64_t) {
 	set_err("oboe bu derlemede yok (masa kolu)");
@@ -3058,7 +3269,7 @@ int velnosub_abi_audio_stop(int) { return 0; }
 
 void velnosub_abi_audio_close(int h) {
 	std::lock_guard<std::mutex> lock(g_audio_mutex);
-#ifdef VELNOSUB_ABI_OBOE
+#if defined(VELNOSUB_ABI_OBOE) || defined(_WIN32)
 	velnosub_abi_audio_stop(h);
 #endif
 	g_audio.erase(h);

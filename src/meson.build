@@ -176,7 +176,7 @@ if host_machine.system() == 'darwin'
         'osx/retina_helper.mm',
         'osx/scintilla_ime.mm',
     )
-elif host_machine.system() == 'windows'
+elif host_machine.system() == 'windows' and not get_option('velnosub_mobile')
     aegisub_src += files(
         'avisynth_wrap.cpp',
         'crash_writer_minidump.cpp',

@@ -1787,6 +1787,7 @@ pub struct GridApp {
 /// Aegisub, aksi mobil); `Secim` yalnızca elle açılan ilk seçim ekranıdır.
 #[derive(PartialEq, Clone, Copy)]
 enum Duzen {
+	Fluent,
 	Otomatik,
 	Secim,
 	Mobil,
@@ -2018,7 +2019,7 @@ impl GridApp {
 			tarayici: Tarayici::yeni(),
 			stiller: Vec::new(),
 			dialog: None,
-			duzen: Duzen::Otomatik,
+			duzen: if cfg!(windows) { Duzen::Fluent } else { Duzen::Otomatik },
 			zoom: 0.8,
 			ppp_base: None,
 			secili: None,
@@ -2050,6 +2051,7 @@ impl GridApp {
 			Some("otomatik") => app.duzen = Duzen::Otomatik,
 			Some("mobil") => app.duzen = Duzen::Mobil,
 			Some("masaustu") => app.duzen = Duzen::Masaustu,
+			Some("fluent") => app.duzen = Duzen::Fluent,
 			_ => {}
 		}
 		if let Some(p) = open {
@@ -3376,7 +3378,31 @@ impl GridApp {
 			};
 			self.android_belge_sec(AndroidBelge::Ac(tur), kind, "", "");
 		}
-		#[cfg(not(target_os = "android"))]
+		#[cfg(windows)]
+		{
+			let mut browser = Tarayici::yeni();
+			browser.tur = tur;
+			let filter = format!("Desteklenen dosyalar\0{}\0Tüm dosyalar\0*.*",
+				browser.uzantilar().iter().map(|extension| format!("*.{extension}"))
+					.collect::<Vec<_>>().join(";"));
+			let directory = self.path.as_deref().and_then(|path| std::path::Path::new(path).parent());
+			match crate::windows::file_dialog("Dosya aç", &filter, None, directory) {
+				Ok(Some(path)) => match tur {
+					SecimTur::Altyazi => { if let Err(error) = self.belge_ac(&path) { self.note = error; } }
+					SecimTur::Video => self.video_ac(&path),
+					SecimTur::Ses => self.ses_ac(&path),
+					SecimTur::Lua => self.lua_yukle(&path),
+					SecimTur::Font => self.font_ekle(&path),
+					SecimTur::Timecodes | SecimTur::Keyframes =>
+						self.load_video_metadata(&path, tur == SecimTur::Timecodes),
+					SecimTur::DictionaryRules | SecimTur::DictionaryWords =>
+						self.load_spelling_file(&path, tur == SecimTur::DictionaryRules),
+				},
+				Ok(None) => (),
+				Err(error) => self.note = error,
+			}
+		}
+		#[cfg(not(any(windows, target_os = "android")))]
 		{
 			self.tarayici = Tarayici {
 				acik: true,
@@ -4326,7 +4352,18 @@ impl GridApp {
 			};
 			self.saf_yaz(h, &varsayilan.to_owned(), format, _export_only);
 		}
-		#[cfg(not(target_os = "android"))]
+		#[cfg(windows)]
+		{
+			let name = format!("{varsayilan}.{format}");
+			let filter = if format == "srt" { "SubRip (*.srt)\0*.srt" } else { "Advanced SubStation Alpha (*.ass)\0*.ass" };
+			let directory = self.path.as_deref().and_then(|path| std::path::Path::new(path).parent());
+			match crate::windows::file_dialog("Altyazıyı kaydet", filter, Some((&name, format)), directory) {
+				Ok(Some(path)) => { self.save_to(&path); }
+				Ok(None) => (),
+				Err(error) => self.note = error,
+			}
+		}
+		#[cfg(not(any(windows, target_os = "android")))]
 		{
 			let dizin = std::env::var("VELNOSUB_EXTDIR").unwrap_or_else(|_| ".".into());
 			self.kayit_hedefi = Some(std::path::Path::new(&dizin)
@@ -8050,6 +8087,7 @@ impl GridApp {
 			Duzen::Otomatik => "otomatik",
 			Duzen::Mobil => "mobil",
 			Duzen::Masaustu => "masaustu",
+			Duzen::Fluent => "fluent",
 			Duzen::Secim => "mobil",
 		};
 		let tema_kel = match self.preferred_theme {
@@ -8129,7 +8167,8 @@ impl GridApp {
 			RichText::new(match self.duzen {
 				Duzen::Otomatik => "seçili: otomatik (yatayda Aegisub, dikeyde mobil)",
 				Duzen::Mobil => "seçili: mobil UI",
-				Duzen::Masaustu => "seçili: masaüstü UI",
+				Duzen::Masaustu => "seçili: klasik masaüstü",
+				Duzen::Fluent => "seçili: Fluent masaüstü",
 				Duzen::Secim => "seçili: ilk seçim ekranı",
 			})
 			.weak(),
@@ -8777,6 +8816,10 @@ impl GridApp {
 				if m.button(format!("{} Masaüstü görünüm", ikon::FULL)).clicked() {
 					self.duzen_sec(Duzen::Masaustu);
 				}
+				if m.button("Fluent çalışma alanı").clicked() {
+					self.duzen_sec(Duzen::Fluent);
+					m.close();
+				}
 				m.horizontal(|m| {
 					if m.button("−").clicked() { self.zoom = (self.zoom - 0.1).max(0.6); }
 					if m.button(format!("{:.1}×", self.zoom)).clicked() { self.zoom = 1.0; }
@@ -9017,7 +9060,7 @@ const TAGS: [(&str, &str); 8] = [
 ];
 
 impl GridApp {
-	fn masaustu_cerceve(&mut self, ui: &mut egui::Ui) {
+	fn masaustu_cerceve(&mut self, ui: &mut egui::Ui, fluent: bool) {
 		// Keep the desktop's panel order at every width. The compact tabs
 		// remain available through View and retain the same document state.
 		let base = *self.ppp_base.get_or_insert_with(|| ui.ctx().pixels_per_point());
@@ -9075,6 +9118,24 @@ impl GridApp {
 				}
 			});
 		});
+
+		if fluent {
+			Panel::right("fluent-tools").default_size(168.0).show(ui, |side| {
+				ScrollArea::vertical().show(side, |side| {
+					side.heading("Araçlar");
+					for (label, action) in [
+						("Çeviri asistanı", Self::open_translation as fn(&mut Self)),
+						("Zamanlamayı düzelt", Self::open_timing_processor),
+						("Stil yöneticisi", |app: &mut Self| app.stil_win = true),
+						("Yazı tipi toplayıcı", Self::open_font_collector),
+						("Otomasyon", |app: &mut Self| app.lua_window = true),
+						("Ayarlar", |app: &mut Self| app.ayar_win = true),
+					] {
+						if side.button(label).clicked() { action(self); }
+					}
+				});
+			});
+		}
 
 		let height = ui.available_height();
 		let max_workspace = layout::workbench_max_height(height);
@@ -9190,6 +9251,19 @@ impl Drop for GridApp {
 
 impl eframe::App for GridApp {
 	fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+		#[cfg(windows)]
+		{
+			let file = self.path.as_deref().and_then(|p| std::path::Path::new(p).file_name())
+				.and_then(|name| name.to_str()).unwrap_or("Yeni altyazı");
+			let prefix = if self.belge_degisti() { "*" } else { "" };
+			let title = format!("{prefix}{file} — Velnosub");
+			let window_title = egui::Id::unique("windows-document-title");
+			if ui.ctx().data_mut(|data| {
+				if data.get_temp::<String>(window_title).as_ref() == Some(&title) { return false; }
+				data.insert_temp(window_title, title.clone());
+				true
+			}) { ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(title)); }
+		}
 		self.refresh_appearance(ui.ctx());
 		#[cfg(target_os = "android")]
 		if self.handle.is_some() && !self.android_ready {
@@ -9278,7 +9352,7 @@ impl eframe::App for GridApp {
 		};
 		// ölçek tabana döner: Mobil'e masaüstü zoom'u sızmaz; Masaustu'ya
 		// her girişte ppp_base yeniden alınır (reset sonrası taban = taban)
-		if etkin != Duzen::Masaustu {
+		if !matches!(etkin, Duzen::Masaustu | Duzen::Fluent) {
 			if let Some(b) = self.ppp_base.take() {
 				ui.ctx().set_pixels_per_point(b);
 			}
@@ -9319,7 +9393,7 @@ impl eframe::App for GridApp {
 				});
 			}
 			Duzen::Mobil => self.mobil_cerceve(ui),
-			Duzen::Masaustu => self.masaustu_cerceve(ui),
+			Duzen::Masaustu | Duzen::Fluent => self.masaustu_cerceve(ui, etkin == Duzen::Fluent),
 			Duzen::Otomatik => {}
 		}
 		if self.ses_win && self.audio.is_some() {

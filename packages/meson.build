@@ -1,6 +1,8 @@
 conf_pkg = configuration_data()
 
-if host_machine.system() == 'windows'
+if host_machine.system() == 'windows' and get_option('velnosub_mobile')
+    # Inno Setup consumes the Rust payload via tools/desktop/package-windows.ps1.
+elif host_machine.system() == 'windows'
     installer_setup = find_program(meson.project_source_root() / 'tools/win-installer-setup.ps1')
     run_target('win-installer',
                command: [installer_setup, meson.project_build_root(), meson.project_source_root()])

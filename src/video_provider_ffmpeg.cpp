@@ -26,6 +26,7 @@
 #ifdef WITH_VELNOSUB_FFMPEG
 
 extern "C" {
+#include <filesystem>
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/pixdesc.h>
@@ -176,7 +177,7 @@ private:
 	void open(agi::fs::path const& filename, agi::BackgroundRunner *runner) {
 		avformat_network_init();
 
-		std::string path = filename.generic_string();
+		std::string path = std::filesystem::path(filename.native()).generic_u8string();
 		if (avformat_open_input(&fmt, path.c_str(), nullptr, nullptr) < 0)
 			throw VideoNotSupported("ffmpeg video provider: dosya açılamadı: " + path);
 		if (avformat_find_stream_info(fmt, nullptr) < 0)
