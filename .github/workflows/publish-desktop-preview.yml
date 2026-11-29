@@ -21,9 +21,9 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      SOURCE_SHA: 5ef0e662fb468fc2aa7848672e95000802c684b8
-      DESKTOP_RUN: '46202733506'
-      FEDORA_RUN: '46202728136'
+      SOURCE_SHA: 6b687828d67873653ab540f4f9a892e635446fe9
+      DESKTOP_RUN: '46245499168'
+      FEDORA_RUN: '46245495009'
       TAG: v0.1.1-desktop-preview
     steps:
       - name: Verify source and wait for the package workflows
@@ -58,8 +58,6 @@ jobs:
           gh run download "$FEDORA_RUN" -D fedora -p 'Velnosub-fedora-*'
           cp desktop/Velnosub-linux-x86_64/Velnosub-linux-x86_64.AppImage release/
           cp desktop/Velnosub-windows-x64/Velnosub-windows-x64-{setup.exe,portable.exe,portable.zip} release/
-          cp desktop/Velnosub-macos-arm64/Velnosub-macos-arm64.dmg release/
-          cp desktop/Velnosub-macos-x86_64/Velnosub-macos-x86_64.dmg release/
           cp fedora/Velnosub-fedora-44-x86_64/*.fc44.x86_64.rpm release/
           cp fedora/Velnosub-fedora-45-x86_64/*.fc45.x86_64.rpm release/
           cd release
@@ -76,9 +74,8 @@ jobs:
           - Fedora 44 ve 45 için ayrı x86_64 RPM
           - Linux x86_64 AppImage
           - Windows x64 setup EXE, portable EXE ve ZIP
-          - macOS Apple Silicon ve Intel için ayrı DMG
           
-          Windows paketleri imzasızdır. macOS paketleri ad hoc imzalıdır.
+          Windows paketleri imzasızdır.
           
           [Masaüstü derlemeleri](https://github.com/$GH_REPO/actions/runs/$DESKTOP_RUN) · [Fedora derlemeleri](https://github.com/$GH_REPO/actions/runs/$FEDORA_RUN)
           EOF
