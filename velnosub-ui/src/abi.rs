@@ -2028,7 +2028,7 @@ impl GridApp {
 			stiller: Vec::new(),
 			dialog: None,
 			duzen: if cfg!(windows) { Duzen::Fluent } else { Duzen::Otomatik },
-			zoom: 0.8,
+			zoom: if cfg!(windows) { 1.0 } else { 0.8 },
 			ppp_base: None,
 			secili: None,
 			undo_s: Vec::new(),
@@ -7883,7 +7883,7 @@ impl GridApp {
 			ui.set_min_width(width);
 			let (header, _) = ui.allocate_exact_size(egui::vec2(width, 24.0), egui::Sense::hover());
 			ui.painter().rect_filled(header, 0, ui.visuals().widgets.noninteractive.bg_fill);
-			draw_cells(ui, header, captions, ui.visuals().strong_text_color());
+			draw_cells(ui, header, captions, ui.visuals().text_color());
 			if self.rows.is_empty() {
 				ui.label("Altyazı satırı yok");
 				return;
@@ -8589,7 +8589,7 @@ impl GridApp {
 	/// ABI hat-alanları (v13) bekleyenler pasif gösterilir
 	fn menu_cubugu(&mut self, ui: &mut egui::Ui) {
 		egui::MenuBar::new().ui(ui, |mb| {
-			mb.menu_button("File", |m| {
+			mb.menu_button("Dosya", |m| {
 				m.menu_button(format!("Altyazı açma kodlaması: {}", self.subtitle_encoding), |menu| {
 					for encoding in ["UTF-8", "UTF-16LE", "UTF-16BE", "Windows-1252", "Windows-1254",
 						"Windows-1251", "ISO-8859-9", "Shift_JIS", "GB18030", "Big5", "EUC-KR", "KOI8-R"] {
@@ -8640,7 +8640,7 @@ impl GridApp {
 					self.kaydet();
 				}
 			});
-			mb.menu_button("Edit", |m| {
+			mb.menu_button("Düzenle", |m| {
 				if m.button(format!("{} Satır ekle", ikon::ADD)).clicked() {
 					self.satir_ekle_tetik(false);
 				}
@@ -8665,7 +8665,7 @@ impl GridApp {
 					self.shift_win = true;
 				}
 			});
-			mb.menu_button("Subtitle", |m| {
+			mb.menu_button("Altyazı", |m| {
 				if m
 					.button(format!("{} Stil Yöneticisi…", ikon::PALETTE))
 					.clicked()
@@ -8720,7 +8720,7 @@ impl GridApp {
 					self.satir_sil_tetik();
 				}
 			});
-			mb.menu_button("Timing", |m| {
+			mb.menu_button("Zamanlama", |m| {
 				if m.button("Karaoke zamanlaması…").clicked() {
 					self.open_karaoke_dialog();
 					m.close();
@@ -8783,7 +8783,7 @@ impl GridApp {
 					}
 				}
 			});
-			mb.menu_button("Audio", |m| {
+			mb.menu_button("Ses", |m| {
 				if m.button("Ses aç…").clicked() {
 					self.tarayici_ac(SecimTur::Ses);
 					m.close();
@@ -8810,7 +8810,7 @@ impl GridApp {
 					}
 				}
 			});
-			mb.menu_button("Automation", |m| {
+			mb.menu_button("Otomasyon", |m| {
 				if m.button("Otomasyon yöneticisi…").clicked() {
 					self.lua_window = true;
 					m.close();
@@ -8820,7 +8820,7 @@ impl GridApp {
 					m.close();
 				}
 			});
-			mb.menu_button("View", |m| {
+			mb.menu_button("Görünüm", |m| {
 				if m.button(format!("{} Mobil görünüm", ikon::TEXT)).clicked() {
 					self.duzen_sec(Duzen::Mobil);
 				}
@@ -8844,7 +8844,7 @@ impl GridApp {
 					self.ayar_win = true;
 				}
 			});
-			mb.menu_button("Help", |m| {
+			mb.menu_button("Yardım", |m| {
 				m.label("Velnosub · Aegisub tabanlı altyazı düzenleyici");
 				if m.button("Komut paleti…").clicked() {
 					self.command_query = Some(String::new());
@@ -8865,7 +8865,7 @@ impl GridApp {
 		};
 		let fluent = self.duzen == Duzen::Fluent;
 		if fluent {
-			ui.label(RichText::new("Kaynak").strong());
+			ui.label(RichText::new("Kaynak").strong().color(ui.visuals().text_color()));
 			let source = self.source_rows.get(&sat.id).map(String::as_str).unwrap_or("—");
 			ScrollArea::vertical().id_salt("fluent-source").max_height(54.0).show(ui, |ui| {
 				ui.label(source);
@@ -8998,7 +8998,7 @@ impl GridApp {
 			let out = if let Some(out) = touch_editor {
 				out
 			} else {
-				if fluent { ev.label(RichText::new("Çeviri").strong()); }
+				if fluent { ev.label(RichText::new("Çeviri").strong().color(ev.visuals().text_color())); }
 				// P6.2: düzen kutusu SABİT bant — uzun metin iç-alanda kayar
 				// (aegisub edit-pane kuralı; pencere kaydırması yok)
 				egui::ScrollArea::vertical()
@@ -9151,7 +9151,13 @@ impl GridApp {
 						("Otomasyon", |app: &mut Self| app.lua_window = true),
 						("Ayarlar", |app: &mut Self| app.ayar_win = true),
 					] {
-						if side.button(label).clicked() { action(self); }
+						let selection = side.visuals().selection;
+						let button = if label == "Çeviri asistanı" {
+							egui::Button::new(RichText::new(label).color(selection.stroke.color)).fill(selection.bg_fill)
+						} else {
+							egui::Button::new(label)
+						};
+						if side.add_sized([side.available_width(), 28.0], button).clicked() { action(self); }
 					}
 				});
 			});
@@ -9166,7 +9172,11 @@ impl GridApp {
 			.resizable(true)
 			.default_size(default_workspace)
 			.size_range(0.0..=max_workspace)
-			.frame(egui::Frame::NONE)
+			.frame(if fluent {
+				egui::Frame::NONE.fill(ui.visuals().panel_fill).inner_margin(egui::Margin::same(8))
+			} else {
+				egui::Frame::NONE
+			})
 			.show(ui, |workbench| {
 				// The grid and status keep their space when an editor panel scrolls.
 				let space = workbench.available_rect_before_wrap();

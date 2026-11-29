@@ -28,6 +28,10 @@ try {
     Copy-Item -LiteralPath (Join-Path $Source 'src\libresrc\default_config.json') -Destination $Payload
     Copy-Item -LiteralPath (Join-Path $Source 'tools\cross\apk-ui\seed\DejaVuSans.ttf') -Destination $Payload
     Copy-Item -LiteralPath (Join-Path $Source 'LICENCE') -Destination $Payload
+    $Notices = Join-Path (Split-Path -Parent $Runtime) 'share\licenses'
+    if (Test-Path -LiteralPath $Notices) {
+        Copy-Item -LiteralPath $Notices -Destination (Join-Path $Payload 'licenses') -Recurse
+    }
 
     $Pending = [System.Collections.Generic.Queue[string]]::new()
     $Pending.Enqueue($Entry)
