@@ -24,9 +24,9 @@
 /// dosya hiç derlenmez (-Dvelnosub_mobile kapısı).
 
 #ifdef WITH_VELNOSUB_FFMPEG
+#include <filesystem>
 
 extern "C" {
-#include <filesystem>
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/pixdesc.h>

@@ -394,18 +394,19 @@ def test_large_document_and_font_collector(abi, workdir):
     handle = abi.velnosub_abi_open(bytes(source))
     assert handle >= 0, abi.velnosub_abi_last_error()
     try:
-        read_row = ctypes.CFUNCTYPE(None, ctypes.c_void_p, *([ctypes.c_char_p] * 6), *([ctypes.c_int] * 5))
+        read_row = ctypes.CFUNCTYPE(None, ctypes.c_void_p, *([ctypes.c_char_p] * 6), *([ctypes.c_int] * 6))
         entries = []
 
         @read_row
-        def read(_, start, stop, text, style, actor, effect, comment, layer, left, right, vertical):
-            entries.append((start, stop, text, style, actor, effect, comment, layer, left, right, vertical))
+        def read(_, start, stop, text, style, actor, effect, comment, layer, left, right, vertical, row_id):
+            entries.append((start, stop, text, style, actor, effect, comment, layer, left, right, vertical, row_id))
 
         began = time.perf_counter()
         assert abi.velnosub_abi_read_rows(handle, None, read) == 0
         elapsed_ms = (time.perf_counter() - began) * 1000
         assert len(entries) == 5000
-        assert entries[-1][4:] == (b"actor|name", b"effect|field", 0, 0, 3, 4, 5)
+        assert entries[-1][4:-1] == (b"actor|name", b"effect|field", 0, 0, 3, 4, 5)
+        assert len({entry[-1] for entry in entries}) == 5000
         print(f"Host 5000-row read: {elapsed_ms:.1f} ms")
 
         report_font = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p,

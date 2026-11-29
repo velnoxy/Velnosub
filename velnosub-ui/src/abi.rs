@@ -489,6 +489,7 @@ impl VideoSection {
 /// Aegi-parite hat satırı; yerles()'in ABI taze okuması doldurur.
 #[derive(Clone)]
 struct Row {
+	id: c_int,
 	// P4.8.2/5.4: line_times'ın "S1 / S2" biçimi burada bir kez ayrıştırılır
 	bas: String,
 	son: String,
@@ -529,16 +530,17 @@ unsafe extern "C" fn report_font(
 
 type ReadRow = unsafe extern "C" fn(
 	*mut std::ffi::c_void, *const c_char, *const c_char, *const c_char,
-	*const c_char, *const c_char, *const c_char, c_int, c_int, c_int, c_int, c_int,
+	*const c_char, *const c_char, *const c_char, c_int, c_int, c_int, c_int, c_int, c_int,
 );
 
 unsafe extern "C" fn read_row(
 	rows: *mut std::ffi::c_void, start: *const c_char, end: *const c_char, text: *const c_char,
 	style: *const c_char, actor: *const c_char, effect: *const c_char,
-	comment: c_int, layer: c_int, left: c_int, right: c_int, vertical: c_int,
+	comment: c_int, layer: c_int, left: c_int, right: c_int, vertical: c_int, id: c_int,
 ) {
 	let string = |ptr| CStr::from_ptr(ptr).to_string_lossy().into_owned();
 	(*rows.cast::<Vec<Row>>()).push(Row {
+		id,
 		bas: string(start),
 		son: string(end),
 		text: string(text),
@@ -1473,7 +1475,7 @@ impl Tarayici {
 enum PendingDocumentAction {
 	Open(String),
 	New,
-	#[cfg(target_os = "android")]
+	#[cfg(any(windows, target_os = "android"))]
 	Close,
 }
 
@@ -1718,6 +1720,9 @@ pub struct GridApp {
 	command_query: Option<String>,
 	handle: Option<c_int>,
 	rows: Vec<Row>,
+	source_rows: std::collections::HashMap<c_int, String>,
+	#[cfg(windows)]
+	windows_close: bool,
 	path: Option<String>,
 	save_path: Option<String>,
 	current_revision: u64,
@@ -1998,6 +2003,9 @@ impl GridApp {
 			command_query: None,
 			handle: None,
 			rows: Vec::new(),
+			source_rows: Default::default(),
+			#[cfg(windows)]
+			windows_close: false,
 			path: None,
 			save_path: None,
 			current_revision: 0,
@@ -4250,6 +4258,7 @@ impl GridApp {
 			unsafe { velnosub_abi_close(onceki) };
 		}
 		self.yerles();
+		self.source_rows = self.rows.iter().map(|row| (row.id, row.text.clone())).collect();
 		self.secili = None;
 		self.clear_grid_selection();
 		self.misspelling = None;
@@ -4544,6 +4553,8 @@ impl GridApp {
 					}
 				}
 			}
+			#[cfg(windows)]
+			Some(PendingDocumentAction::Close) => self.windows_close = true,
 			None => (),
 		}
 	}
@@ -4560,7 +4571,7 @@ impl GridApp {
 						"Yeni altyazı açmadan önce değişiklikleri kaydetmek ister misin?",
 						"Kaydetmeden devam et",
 					),
-					#[cfg(target_os = "android")]
+					#[cfg(any(windows, target_os = "android"))]
 					PendingDocumentAction::Close => (
 						"Çıkmadan önce değişiklikleri kaydetmek ister misin?", "Kaydetmeden çık",
 					),
@@ -8852,6 +8863,14 @@ impl GridApp {
 		let Some(sat) = self.rows.get(i) else {
 			return;
 		};
+		let fluent = self.duzen == Duzen::Fluent;
+		if fluent {
+			ui.label(RichText::new("Kaynak").strong());
+			let source = self.source_rows.get(&sat.id).map(String::as_str).unwrap_or("—");
+			ScrollArea::vertical().id_salt("fluent-source").max_height(54.0).show(ui, |ui| {
+				ui.label(source);
+			});
+		}
 		let mut metin = sat.text.clone();
 		let mut bas = sat.bas.clone();
 		let mut son = sat.son.clone();
@@ -8979,6 +8998,7 @@ impl GridApp {
 			let out = if let Some(out) = touch_editor {
 				out
 			} else {
+				if fluent { ev.label(RichText::new("Çeviri").strong()); }
 				// P6.2: düzen kutusu SABİT bant — uzun metin iç-alanda kayar
 				// (aegisub edit-pane kuralı; pencere kaydırması yok)
 				egui::ScrollArea::vertical()
@@ -9155,9 +9175,10 @@ impl GridApp {
 				let divider = egui::pos2(rect.left() + b.video_gen, rect.top());
 				let right_size = (b.sag_gen - 4.0).max(0.0);
 				let video = egui::Rect::from_min_size(rect.min, egui::vec2((b.video_gen - 4.0).max(0.0), b.ust_yuk));
-				let audio = egui::Rect::from_min_size(divider, egui::vec2(right_size, b.ses_yuk));
+				let audio_height = if fluent { 0.0 } else { b.ses_yuk };
+				let audio = egui::Rect::from_min_size(divider, egui::vec2(right_size, audio_height));
 				let edit = egui::Rect::from_min_size(
-					egui::pos2(divider.x, audio.bottom()), egui::vec2(right_size, b.duzen_yuk));
+					egui::pos2(divider.x, audio.bottom()), egui::vec2(right_size, b.ust_yuk - audio_height));
 				self.classic_pane(workbench, "classic-video", video, |app, ui| {
 					if app.video.is_some() {
 						app.video_icerik(ui, false, false);
@@ -9174,6 +9195,14 @@ impl GridApp {
 				});
 				self.classic_pane(workbench, "classic-editor", edit, |app, ui| app.duzen_kutusu(ui, false));
 			});
+		if fluent && self.audio.is_some() {
+			let height = (ui.available_height() * 0.42).min(150.0);
+			Panel::top("fluent-audio").exact_size(height).show(ui, |audio| {
+				ScrollArea::vertical().id_salt("fluent-waveform").max_height(height).show(audio, |audio| {
+					self.ses_icerik(audio, false, true);
+				});
+			});
+		}
 		CentralPanel::default().show(ui, |grid| self.grid_icerik(grid, false));
 		if self.dialog.is_some() {
 			egui::Window::new("Makro formu").show(ui.ctx(), |form| self.form_icerik(form, false));
@@ -9257,6 +9286,30 @@ impl eframe::App for GridApp {
 				.and_then(|name| name.to_str()).unwrap_or("Yeni altyazı");
 			let prefix = if self.belge_degisti() { "*" } else { "" };
 			let title = format!("{prefix}{file} — Velnosub");
+			let close_requested = ui.input(|input| input.viewport().close_requested());
+			if close_requested && self.belge_degisti() && !self.windows_close {
+				ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
+				self.bekleyen_belge = Some(PendingDocumentAction::Close);
+			}
+			if !self.windows_close && self.bekleyen_belge.is_none() && self.pending_video.is_none() {
+				if let Some(path) = ui.input(|input| input.raw.dropped_files.iter()
+					.find_map(|file| file.path.clone())) {
+					let extension = path.extension().and_then(|part| part.to_str()).unwrap_or_default().to_ascii_lowercase();
+					let supports = |tur| {
+						let mut browser = Tarayici::yeni();
+						browser.tur = tur;
+						browser.uzantilar().contains(&extension.as_str())
+					};
+					let text = path.to_string_lossy();
+					if supports(SecimTur::Altyazi) {
+						if let Err(error) = self.belge_ac(&text) { self.note = error; }
+					} else if supports(SecimTur::Video) {
+						self.video_ac(&text);
+					} else if supports(SecimTur::Ses) {
+						self.ses_ac(&text);
+					}
+				}
+			}
 			let window_title = egui::Id::unique("windows-document-title");
 			if ui.ctx().data_mut(|data| {
 				if data.get_temp::<String>(window_title).as_ref() == Some(&title) { return false; }
@@ -9318,6 +9371,11 @@ impl eframe::App for GridApp {
 			return;
 		}
 		self.belge_pencereleri(ui.ctx());
+		#[cfg(windows)]
+		if self.windows_close {
+			ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+			return;
+		}
 		self.lua_yonet(ui.ctx());
 		if self.macro_form.is_some() {
 			ui.ctx().request_repaint();

@@ -23,6 +23,7 @@
 #include <io.h>
 #include <windows.h>
 #include <mmsystem.h>
+#undef GetMessage
 #else
 #include <unistd.h>
 #endif
@@ -757,7 +758,7 @@ int velnosub_abi_reload_count(int h, const char *out_path) {
 }
 
 using ReadRow = void (*)(void *, const char *, const char *, const char *,
-                         const char *, const char *, const char *, int, int, int, int, int);
+                         const char *, const char *, const char *, int, int, int, int, int, int);
 int velnosub_abi_read_rows(int h, void *data, ReadRow callback) {
 	try {
 		auto const &events = g_ctx.at(h)->file.Events;
@@ -766,7 +767,7 @@ int velnosub_abi_read_rows(int h, void *data, ReadRow callback) {
 			auto end = row.End.GetAssFormatted();
 			callback(data, start.c_str(), end.c_str(), row.Text.get().c_str(),
 			         row.Style.get().c_str(), row.Actor.get().c_str(), row.Effect.get().c_str(),
-			         row.Comment, row.Layer, row.Margin[0], row.Margin[1], row.Margin[2]);
+			         row.Comment, row.Layer, row.Margin[0], row.Margin[1], row.Margin[2], row.Id);
 		}
 		return 0;
 	}

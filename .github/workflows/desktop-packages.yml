@@ -84,16 +84,17 @@ jobs:
             mingw-w64-x86_64-libass
             mingw-w64-x86_64-freetype
             mingw-w64-x86_64-libiconv
-            mingw-w64-x86_64-luajit
-            mingw-w64-x86_64-uchardet
             mingw-w64-x86_64-zlib
       - name: Build the native processing DLL
         shell: msys2 {0}
+        env:
+          CC: gcc
+          CXX: g++
         run: |
           meson setup build-windows --buildtype=release -Dvelnosub_mobile=true \
             -Dcsri=disabled -Dffms2=disabled -Dbestsource=disabled -Davisynth=disabled -Dvapoursynth=disabled \
             -Dalsa=disabled -Ddirectsound=disabled -Dxaudio2=disabled -Dopenal=disabled \
-            -Dlibpulse=disabled -Dportaudio=disabled -Dfftw3=disabled -Dhunspell=disabled
+            -Dlibpulse=disabled -Dportaudio=disabled -Dfftw3=disabled -Dhunspell=disabled -Duchardet=disabled
           meson compile -C build-windows velnosub-abi
           echo "VELNOSUB_MINGW_BIN=$(cygpath -w "$MINGW_PREFIX/bin")" >> "$GITHUB_ENV"
       - name: Build and test the Rust GUI

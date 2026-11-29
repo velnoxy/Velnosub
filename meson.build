@@ -543,7 +543,11 @@ if get_option('velnosub_mobile')
     endif
 
     # P2.2: ASS aç → düzenle → kaydet CLI dumanı (cihazda koşar).
-    abi_luajit = dependency('luajit', required: false)
+    if windows_rust
+        abi_luajit = dependency('luajit', fallback: ['luajit', 'luajit_dep'])
+    else
+        abi_luajit = dependency('luajit', required: false)
+    endif
     if abi_luajit.found()
         luabins_dependencies = [abi_luajit]
         subdir('vendor/luabins/src')

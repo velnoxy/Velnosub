@@ -37,7 +37,11 @@ düğmesi video oynatmadan ayrıdır. Stil düzenleyici ayrı bir pencerede aç�
 Klasik yerleşime dönmek için Görünüm menüsündeki Fluent çalışma alanı
 seçeneğini kullan.
 
-Masaüstü paketleri mevcut wxWidgets editöründen üretilir. GitHub Actions'taki
+Windows paketleri Rust/egui editörünü başlatır. Fluent çalışma alanı varsayılan
+görünümdür. Klasik görünüm ve kompakt sekmeler Görünüm menüsünden seçilebilir.
+Windows'ta dosyalar sistem seçicisiyle, pencereye sürüklenerek veya komut
+satırında dosya adı verilerek açılabilir. Altyazı ve medya işlemleri ortak
+yerel çekirdek DLL’sini kullanır. Linux paketleri wxWidgets editörünü içerir.
 **Desktop packages** iş akışı paketleri artifact olarak kaydeder.
 
 | Platform | GitHub Actions çıktısı |
@@ -46,9 +50,8 @@ Masaüstü paketleri mevcut wxWidgets editöründen üretilir. GitHub Actions'ta
 | Linux x86_64 | AppImage |
 | Fedora 44 ve 45 x86_64 | Her sürüme ayrı RPM (`Fedora RPM` iş akışı) |
 
-Windows portable paketinde `Velnosub.exe` uygulamayı açar ve ayarlar
-paketin klasöründe saklanır. Klasörün yazılabilir olması gerekir.
-Windows paketleri imzasızdır.
+Windows kurulumu ayarları `%APPDATA%\Velnosub` altında saklar. Portable
+pakette `portable.flag` ayarları uygulama klasöründe tutar. Paketlerin imzası yoktur.
 
 Yerelde yapılandırma, derleme ve test için Meson ve Ninja kullanılır.
 İş akışındaki ilgili platform adımı, gereken derleme bağımlılıklarını listeler.
@@ -64,9 +67,12 @@ LINUXDEPLOY=/path/to/linuxdeploy APPIMAGETOOL=/path/to/appimagetool \
 tools/desktop/smoke-linux.sh dist/Velnosub-linux-x86_64.AppImage
 ```
 
-Windows'ta MSVC ve Inno Setup gereken hedefi derledikten sonra
-`./tools/desktop/package-windows.ps1 -BuildDir build -OutputDir dist`
-komutunu PowerShell'de çalıştır.
+Windows için `.github/workflows/desktop-packages.yml` içindeki MINGW64
+bağımlılıklarını kur. Meson ile `-Dvelnosub_mobile=true` kullanarak
+`velnosub-abi` hedefini derle. `VELNOSUB_ABI_DIR` değişkeni DLL’nin dizinini
+gösterirken Rust editörünü `x86_64-pc-windows-gnu` hedefiyle derle.
+`tools/desktop/package-windows.ps1` komutuna Meson dizinini, Rust EXE’sini,
+MINGW64 `bin` dizinini ve çıktı dizinini ver.
 
 ### Android çekirdek derlemesi
 
