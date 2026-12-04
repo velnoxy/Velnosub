@@ -50,6 +50,32 @@ jobs:
           ref: c4101aeed1a92d26b4ada28720dd7e3d5845d3b4
           path: .compat/DependencyControl
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: TypesettingTools/ILL-Aegisub-Scripts
+          ref: f3e581c04d74669bcf724f9fd2e49cf6c5c7607b
+          path: .compat/ILL
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: TypesettingTools/ffi-experiments
+          ref: 3d31f77b752a95c1e4186582dcaf39a21301c5a9
+          path: .compat/ffi-experiments
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: AngusJohnson/Clipper2
+          ref: 866e40201476b9af9fec5ce80de16bf0b03eff7a
+          path: .compat/Clipper2
+          persist-credentials: false
+      - name: Build upstream Clipper2 FFI library
+        run: |
+          clipper=.compat/Clipper2/CPP/Clipper2Lib
+          wrapper=.compat/ILL/ffi-packages/Clipper2
+          mkdir -p .compat/ILL/modules/clipper2/clipper2
+          g++ -std=c++17 -O2 -shared -fPIC -I"$clipper/include" \
+            "$clipper/src/clipper.engine.cpp" "$clipper/src/clipper.offset.cpp" \
+            "$wrapper/clipper.wrap.cpp" -o .compat/ILL/modules/clipper2/clipper2/libclipper2.so
       - name: C++ ve Rust testleri
         run: |
           meson setup build-host-check --force-fallback-for=luajit -Dvelnosub_mobile=true -Dlocal_boost=false \
@@ -60,7 +86,7 @@ jobs:
           meson test -C build-host-check --print-errorlogs
           export LD_LIBRARY_PATH="$PWD/build-host-check:$PWD/build-host-check/tools/cross"
           python3 tests/mobile_abi_regression.py
-          python3 tests/third_party_lua_regression.py --yutils .compat/Yutils --dependency-control .compat/DependencyControl
+          python3 tests/third_party_lua_regression.py --yutils .compat/Yutils --dependency-control .compat/DependencyControl --ill .compat/ILL --requireffi .compat/ffi-experiments
           cd velnosub-ui
           cargo test --locked --lib
 

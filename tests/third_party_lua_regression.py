@@ -21,6 +21,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--yutils", type=Path, required=True)
     parser.add_argument("--dependency-control", type=Path, required=True)
+    parser.add_argument("--ill", type=Path, required=True)
+    parser.add_argument("--requireffi", type=Path, required=True)
     args = parser.parse_args()
     os.environ["VELNOSUB_AEGIINC"] = str(INCLUDES)
     os.environ["VELNOSUB_DATA_DIR"] = str(ROOT)
@@ -51,6 +53,43 @@ aegisub.register_macro("Upstream geometry and versions", "", function() end)
 """
     assert b"Upstream geometry and versions" in macro_names(abi, script.encode())
     print("Lua 5.2 compatibility, upstream Yutils and DependencyControl version checks passed")
+
+    # Run ILL in its supported standalone mode, independently of the
+    # DependencyControl updater. Load its real JSON dependency explicitly.
+    paths = [args.ill.resolve() / "modules", args.requireffi.resolve()]
+    prefix = ";".join(str(path / "?.lua") for path in paths) + ";"
+    json_module = args.dependency_control.resolve() / "modules/l0/dkjson/vendor/dkjson.lua"
+    script = (
+        f"package.path = {lua_string(prefix)} .. package.path\n"
+        f"package.loaded.json = assert(loadfile({lua_string(json_module)}))()\n"
+        + """
+local clipper = require("clipper2.clipper2")
+local function rectangle(x, y, w, h)
+    local p = clipper.path.new()
+    p:push({x=x,y=y}, {x=x+w,y=y}, {x=x+w,y=y+h}, {x=x,y=y+h})
+    local paths = clipper.paths.new()
+    paths:add(p)
+    return paths
+end
+local result = rectangle(0, 0, 10, 10):intersection(rectangle(5, 5, 10, 10))
+assert(result:len() == 1)
+local p = result:get(1)
+assert(p:len() == 4)
+local area = 0
+for i=1,p:len() do
+    local a, b = p:get(i), p:get(i % p:len() + 1)
+    area = area + a.x*b.y - a.y*b.x
+end
+assert(math.abs(math.abs(area)/2 - 25) < 0.001)
+local ill = require("ILL.ILL")
+local point = ill.Point(2, 3)
+point:move(4, 5)
+assert(point.x == 6 and point.y == 8)
+aegisub.register_macro("ILL and Clipper geometry", "", function() end)
+"""
+    )
+    assert b"ILL and Clipper geometry" in macro_names(abi, script.encode())
+    print("Upstream ILL and native Clipper2 intersection checks passed")
 
 
 if __name__ == "__main__":
