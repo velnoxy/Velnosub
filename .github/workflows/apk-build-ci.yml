@@ -168,9 +168,13 @@ jobs:
           export RELEASE_VERSION_CODE=$((version + 1))
           python3 -m pip install Pillow
           PHASE=apk bash tools/cross/apk-ui/ci-setup.sh
-      - name: KVM erişimini etkinleştir
+      - name: KVM erişimini etkinleştir ve video test aracını hazırla
         if: matrix.abi == 'x86_64'
         run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
           sudo chown "$USER" /dev/kvm
           sudo chmod u+rw /dev/kvm
       - name: Android API 29 açılış ve belge testleri

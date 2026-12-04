@@ -9506,6 +9506,68 @@ impl eframe::App for GridApp {
 mod tests {
 	use super::*;
 
+	// Real Android ABI benchmark: also runs on physical ARM64 when
+	// tools/cross/apk-ui/test-adb.sh is invoked with the ARM64 test binary.
+	#[cfg(target_os = "android")]
+	#[test]
+	fn android_large_document_and_hd_seek() {
+		use std::hash::{Hash, Hasher};
+		use std::time::Instant;
+		let root = std::path::PathBuf::from(std::env::var_os("VELNOSUB_TEST_ROOT")
+			.expect("Android fixture directory"));
+		std::env::set_var("VELNOSUB_CONFIG_JSON", root.join("src/libresrc/default_config.json"));
+		let seed = std::fs::read_to_string(root.join("tools/cross/apk-ui/seed/karaskel-dene.ass")).unwrap();
+		let (header, events) = seed.split_once("[Events]").unwrap();
+		let format = events.lines().find(|line| line.starts_with("Format:")).unwrap();
+		let row = events.lines().find(|line| line.starts_with("Dialogue:")).unwrap();
+		let mut large = format!("{header}[Events]\n{format}\n");
+		for _ in 0..5000 { large.push_str(row); large.push('\n'); }
+		let document = root.join("performance-5000.ass");
+		std::fs::write(&document, large).unwrap();
+		let start = Instant::now();
+		let app = GridApp::new(Some(document.to_string_lossy().into_owned()), None);
+		assert!(app.handle.is_some(), "{}", app.note);
+		assert_eq!(app.rows.len(), 5000);
+		println!("Android 5000-row editor open: {:.1} ms", start.elapsed().as_secs_f64() * 1000.0);
+		drop(app);
+		let _ = std::fs::remove_file(document);
+
+		extern "C" fn never_cancel(_: *const std::ffi::c_void) -> c_int { 0 }
+		struct VideoHandle(c_int);
+		impl Drop for VideoHandle {
+			fn drop(&mut self) { unsafe { velnosub_abi_video_close(self.0) }; }
+		}
+		let path = CString::new(root.join("performance-1080p.mp4").to_string_lossy().as_bytes()).unwrap();
+		let handle = unsafe { velnosub_ui_open_video(path.as_ptr(), never_cancel, std::ptr::null()) };
+		assert!(handle >= 0, "{}", last_error());
+		let video = VideoHandle(handle);
+		let (mut width, mut height, mut fps, mut frames) = (0, 0, 0.0, 0);
+		assert_eq!(unsafe { velnosub_abi_video_geom(video.0, &mut width, &mut height, &mut fps, &mut frames) }, 0);
+		assert_eq!((width, height, frames), (1920, 1080, 72));
+		let mut pixels = vec![0u8; (width * height * 4) as usize];
+		let order = [53, 7, 69, 24, 44, 1, 0, 71, 53];
+		let digest = |pixels: &[u8]| {
+			let mut hasher = std::collections::hash_map::DefaultHasher::new();
+			pixels.hash(&mut hasher);
+			hasher.finish()
+		};
+		let read = |frame, pixels: &mut [u8]| {
+			assert_eq!(unsafe { velnosub_abi_video_frame(video.0, frame, pixels.as_mut_ptr(), pixels.len() as c_int) }, pixels.len() as c_int);
+		};
+		let mut reference = std::collections::BTreeMap::new();
+		for frame in 0..frames {
+			read(frame, &mut pixels);
+			if order.contains(&frame) { reference.insert(frame, digest(&pixels)); }
+		}
+		assert_eq!(reference.values().collect::<std::collections::BTreeSet<_>>().len(), reference.len());
+		for frame in order {
+			let start = Instant::now();
+			read(frame, &mut pixels);
+			println!("Android 1080p seek frame {frame}: {:.1} ms", start.elapsed().as_secs_f64() * 1000.0);
+			assert_eq!(digest(&pixels), reference[&frame]);
+		}
+	}
+
 	#[test]
 	fn video_loading_modal_animates_and_respects_cancellation_mode() {
 		let ctx = egui::Context::default();
