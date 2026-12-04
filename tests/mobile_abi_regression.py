@@ -443,6 +443,12 @@ def test_user_lua_modules(abi, workdir):
     (modules / "example" / "moon.moon").write_text("return { probe: 'moon works' }\n")
     (modules / "example" / "helper.lua").write_text("return { value = 42 }\n")
     (modules / "example" / "include.lua").write_text("included = true\n")
+    # A minimal native Lua module needs no external Lua symbols: returning
+    # zero values makes require() cache true. Exercise the real native loader.
+    native = workdir / "native_module.c"
+    native.write_text("int luaopen_example_native(void *state) { (void)state; return 0; }\n")
+    subprocess.run(["cc", "-shared", "-fPIC", str(native), "-o",
+                    str(modules / "example" / "native.so")], check=True)
     os.environ["VELNOSUB_MODULE_DIR"] = str(modules)
     data = os.environ.pop("VELNOSUB_DATA_DIR", None)
     try:
@@ -451,6 +457,7 @@ assert(aegisub.decode_path('?data/automation/include'):match('^/'))
 assert(aegisub.decode_path('?script'):match('^/'))
 assert(require('example.helper').value == 42)
 assert(require('example.moon').probe == 'moon works')
+assert(require('example.native') == true)
 include('example/include.lua')
 assert(included)
 aegisub.register_macro('User modules', '', function() end)

@@ -21,7 +21,11 @@ if script_dir then
 	package.path = script_dir .. "/?.lua;" .. script_dir .. "/?/init.lua;" .. package.path
 end
 if user_modules then
-	package.cpath = user_modules .. "/?.so;" .. user_modules .. "/lib?.so;" .. package.cpath
+	-- LuaJIT native modules use the platform's own library format.
+	-- Do not try to load Android/Linux shared objects on Windows.
+	local suffix = ffi.os == "Windows" and ".dll" or ".so"
+	package.cpath = user_modules .. "/?" .. suffix .. ";"
+		.. user_modules .. "/lib?" .. suffix .. ";" .. package.cpath
 end
 
 ffi.cdef[[
