@@ -9303,7 +9303,7 @@ impl eframe::App for GridApp {
 			}
 			if !self.windows_close && self.bekleyen_belge.is_none() && self.pending_video.is_none() {
 				if let Some(path) = ui.input(|input| input.raw.dropped_files.iter()
-					.find_map(|file| file.path().map(|path| path.to_path_buf()))) {
+					.map(|file| file.path().to_path_buf()).find(|path| !path.as_os_str().is_empty())) {
 					let extension = path.extension().and_then(|part| part.to_str()).unwrap_or_default().to_ascii_lowercase();
 					let supports = |tur| {
 						let mut browser = Tarayici::yeni();
