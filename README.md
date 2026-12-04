@@ -27,6 +27,55 @@ Masaüstü (mevcut Aegisub yolu korunur):
 meson setup build && ninja -C build
 ```
 
+
+### Masaüstü paketleri
+
+Fluent çalışma alanında kaynak metin çeviri alanının üstünde, modlar ve
+ayarlar sağda görünür. Kaynak alanı dosya açıldığındaki satır metnini, dosya
+yeniden açılana kadar karşılaştırma için gösterir. Seçili satırı oynatma
+düğmesi video oynatmadan ayrıdır. Stil düzenleyici ayrı bir pencerede açılır.
+Klasik yerleşime dönmek için Görünüm menüsündeki Fluent çalışma alanı
+seçeneğini kullan.
+
+Windows paketleri Rust/egui editörünü başlatır. Fluent çalışma alanı varsayılan
+görünümdür. Klasik görünüm ve kompakt sekmeler Görünüm menüsünden seçilebilir.
+Windows'ta dosyalar sistem seçicisiyle, pencereye sürüklenerek veya komut
+satırında dosya adı verilerek açılabilir. Altyazı ve medya işlemleri ortak
+yerel çekirdek DLL’sini kullanır. Linux paketleri wxWidgets editörünü içerir.
+**Desktop packages** iş akışı paketleri artifact olarak kaydeder.
+
+| Platform | GitHub Actions çıktısı |
+|---|---|
+| Windows x64 | Kullanıcı hesabına kurulan setup EXE, kendi klasörüne açılan portable EXE ve portable ZIP |
+| Linux x86_64 | AppImage |
+| Fedora 44 ve 45 x86_64 | Her sürüme ayrı RPM (`Fedora RPM` iş akışı) |
+
+Windows kurulumu ayarları `%APPDATA%\Velnosub` altında saklar. Portable
+pakette `portable.flag` ayarları uygulama klasöründe tutar. Paketlerin imzası yoktur.
+
+Yerelde yapılandırma, derleme ve test için Meson ve Ninja kullanılır.
+İş akışındaki ilgili platform adımı, gereken derleme bağımlılıklarını listeler.
+Paketleme komutları başarılı derlemenin ardından çalıştırılır.
+
+```sh
+# Linux x86_64, linuxdeploy ve appimagetool yollarını ayarla
+meson setup build --buildtype=release --prefix=/usr -Dbuild_appimage=true
+meson compile -C build
+meson test -C build --print-errorlogs
+LINUXDEPLOY=/path/to/linuxdeploy APPIMAGETOOL=/path/to/appimagetool \
+  tools/desktop/package-appimage.sh build dist
+tools/desktop/smoke-linux.sh dist/Velnosub-linux-x86_64.AppImage
+```
+
+Windows için `.github/workflows/desktop-packages.yml` içindeki MINGW64
+bağımlılıklarını kur. Meson ile `-Dvelnosub_mobile=true` kullanarak
+`velnosub-abi` hedefini derle. `VELNOSUB_ABI_DIR` değişkeni DLL’nin dizinini
+gösterirken Rust editörünü `x86_64-pc-windows-gnu` hedefiyle derle.
+`tools/desktop/package-windows.ps1` komutuna Meson dizinini, Rust EXE’sini,
+MINGW64 `bin` dizinini ve çıktı dizinini ver.
+
+### Android çekirdek derlemesi
+
 Android arm64-v8a (NDK r29 aarch64-host; detaylar velnosub-docs'taki Faz 2 planında):
 
 ```sh
@@ -62,15 +111,38 @@ Notlar:
 
 ## Android arayüzü ve APK
 
-Android varsayılan olarak klasik Aegisub düzeniyle açılır. Üstte menü ve araç
-çubuğu, çalışma alanında solda video, sağda ses ve satır düzenleyici, altta
-ise altyazı tablosu yer alır. Dar ekranda tablonun diğer sütunları yatay
-kaydırmayla açılır. Kompakt sekmeli düzen Görünüm menüsünden seçilebilir.
+Android dar ekranlarda **Düzenle**, **Zamanla**, **Dizgi** ve **Ayarlar**
+sekmelerini açar. Açık videonun önizlemesi ve seçili satırı oynatma düğmesi
+Düzenle sekmesindedir. Ayarlar bölümünden klasik Aegisub düzeni seçilebilir.
+Video açılırken hareketli ilerleme çubuğu ilk kare hazır olana kadar görünür.
 
-Video açıldığında paneldeki **Video ölçeği** menüsü görüntüyü en-boy
+Dizgi sekmesindeki **Video ölçeği** menüsü görüntüyü en-boy
 oranını koruyarak sığdırır veya sabit bir yakınlaştırma yüzdesi uygular.
 %100’de bir video pikseli bir ekran pikseline karşılık gelir. Görüntü
-panele sığmazsa video alanında kaydırılabilir.
+panele sığmazsa video alanında kaydırılabilir. **En-boy oranı** menüsünde
+kaynak oranı, 4:3, 16:9, 2.39:1 veya özel bir değer seçilebilir.
+**Zaman dosyaları** menüsü Aegisub timecode v1/v2 ve keyframe v1 dosyalarını
+açar. Video değiştiğinde yeni kaynağın kendi zamanları ve ana kareleri kullanılır.
+
+Tablodaki **Çoklu seç** düğmesi toplu çoğaltma, silme, yorum ve zaman
+kaydırmayı açar. Toplu çoğaltma, silme ve yorum değişikliği tek adımda geri
+alınabilir. Tablo odağında Ctrl+A tüm satırları seçer, Ctrl+D çoğaltır
+ve Delete siler. Komut paletindeki **Çeviri asistanı** taslakları bir defada
+uygular. **Yazım denetimi**, kullanıcının seçtiği UTF-8 Hunspell
+`.aff` ve `.dic` dosyalarını kullanır.
+
+**Dizgi → Yazı tipi toplayıcı**, diyaloglarda kullanılan ASS yazı tiplerini
+ve biçimlerini listeler. Sistemde bulunan dosyalar Android dosya seçicisiyle
+dışa aktarılabilir veya birlikte ASS belgesine gömülebilir. **Perspektif**
+aracı, görünür, düz bir altyazı satırını dört köşeden biçimlendirir.
+Köşe sürükleme işlemi tek adımda geri alınabilir.
+
+**Otomasyon → Lua modülü ekle** bölümüne makronun `require()` çağrısındaki
+modül adını yaz ve karşılık gelen `.lua`, `.moon` veya Android ABI’sine uygun
+`.so` dosyasını seç. Örneğin `example.tools` adı modül dizininde
+`example/tools.lua` olarak kaydedilir. Bir makronun üçüncü taraf bağımlılıkları
+ayrıca kurulmalıdır. DependencyControl paket kurulumu ve masaüstü yerel
+kütüphanelerinin Android uyumluluğu ayrı doğrulama gerektirir.
 
 Güncel alpha APK'sı, başarılı `apk-build-ci` çalışmasının artifact bölümünde
 yer alır. Paketin desteklediği mimari varsayılan olarak arm64-v8a ve alt sınırı Android 10'dur
@@ -115,7 +187,11 @@ ASS dosyasına gömülü font ekleme, komut paleti ve Lua/MoonScript dosyası
 yükleme bulunur. Otomasyon yöneticisinde paketlenmiş karaoke şablonunu
 uygulayabilir veya seçtiğin scriptin makrolarını çalıştırabilirsin.
 Bir makro form açtığında, formu yanıtlayana kadar betik bekler. Makro
-iptal edilirse açık belge korunur. Standart `aegisub.re`,
+iptal edilirse açık belge korunur. Android’de `aegisub.dialog.open` tek
+dosya seçer. `aegisub.dialog.save` bir geçici çıktı yolu verir ve makro
+başarılı olunca hedefi Android dosya seçicisine sorar. Çıktı iptal
+edilirse makronun altyazı değişiklikleri uygulanmaz. Joker karakter
+filtreleri ve çoklu dosya seçimi henüz kapsam dışındadır. Standart `aegisub.re`,
 `aegisub.lfs`, `aegisub.unicode` ve `luabins` modülleri paketlenir.
 Scriptler uygulama yetkileriyle çalışır. `os.execute` ve `io.popen`
 devre dışıdır. FFI kullanan scriptler için bu bir güvenlik sınırı oluşturmaz.

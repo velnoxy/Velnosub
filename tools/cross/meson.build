@@ -1,6 +1,7 @@
 # velnosub Faz 2 (P2.2/P2.3) — mobil CLI dumanları; velnosub_core_so (kök meson,
 # velnosub_mobile kolu) burada bağlanır. GUI hedeflerini etkilemez.
 
+if not windows_rust
 velnosub_cli = executable('velnosub-cli', 'velnosub-cli.cpp',
     link_with: velnosub_core_so,
     include_directories: [libaegisub_inc, deps_inc, version_inc, velnosub_src_inc],
@@ -44,6 +45,8 @@ if cxx.has_header('lua.hpp', args: ['-I' + luajit_inc]) \
         install: true)
 endif
 
+endif
+
 # P4.1: C ABI şeridi — Rust/egui (velnosub-ui) tarafının bağlanacağı
 # extern "C" yüzey; akış P2.2 CLI'ın koşuma geçmiş tek kanalıdır.
 # P4.4: oboe.pc bulunursa ses oynatma kanca hattı da derlenir
@@ -81,12 +84,23 @@ if abi_luajit.found()
         '../../libaegisub/lua/modules/unicode.cpp',
     )
 endif
-velnosub_abi = shared_library('velnosub-abi', abi_sources,
-    link_with: [velnosub_core_so] + (abi_luajit.found() ? [libluabins] : []),
-    include_directories: [libaegisub_inc, deps_inc, version_inc, velnosub_src_inc],
-    dependencies: abi_deps,
-    cpp_args: abi_cpp_args,
-    install: true)
+abi_libraries = abi_luajit.found() ? [libluabins] : []
+if windows_rust
+    velnosub_abi = shared_library('velnosub-abi', abi_sources,
+        name_prefix: '',
+        link_whole: [libaegisub, aegisub_core] + abi_libraries,
+        include_directories: [libaegisub_inc, deps_inc, version_inc, velnosub_src_inc],
+        dependencies: abi_deps + velnosub_core_deps + deps_core + [cc.find_library('winmm'), cc.find_library('ws2_32')],
+        cpp_args: abi_cpp_args,
+        install: true)
+else
+    velnosub_abi = shared_library('velnosub-abi', abi_sources,
+        link_with: [velnosub_core_so] + abi_libraries,
+        include_directories: [libaegisub_inc, deps_inc, version_inc, velnosub_src_inc],
+        dependencies: abi_deps,
+        cpp_args: abi_cpp_args,
+        install: true)
+endif
 
 # P3.1: video dumanı. build-ffmpeg.sh çıktısındaki .pc'ler (pkg_config_libdir
 # hattıyla) bulunursa hedef tanımlanır; yoksa bilinçli atlanır.

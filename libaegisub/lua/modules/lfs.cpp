@@ -64,7 +64,7 @@ char *currentdir(char **err) {
 	});
 }
 
-bool mkdir(const char *dir, char **err) {
+bool lfs_mkdir(const char *dir, char **err) {
 	return setter(dir, err, &CreateDirectory);
 }
 
@@ -129,7 +129,7 @@ extern "C" int luaopen_lfs_impl(lua_State *L) {
 	agi::lua::register_lib_table(L, {"DirectoryIterator"},
 		"chdir", lfs_chdir,
 		"currentdir", currentdir,
-		"mkdir", mkdir,
+		"mkdir", lfs_mkdir,
 		"rmdir", lfs_rmdir,
 		"touch", touch,
 		"get_mtime", get_mtime,

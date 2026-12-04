@@ -50,6 +50,16 @@ struct THREADNAME_INFO {
 };
 
 void SetThreadName(LPCSTR szThreadName) {
+	using SetDescription = HRESULT (WINAPI *)(HANDLE, PCWSTR);
+	auto set_description = reinterpret_cast<SetDescription>(
+		GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetThreadDescription"));
+	if (set_description) {
+		wchar_t name[256] = {};
+		if (MultiByteToWideChar(CP_UTF8, 0, szThreadName, -1, name, 256))
+			set_description(GetCurrentThread(), name);
+		return;
+	}
+#ifdef _MSC_VER
 	THREADNAME_INFO info;
 	info.dwType = 0x1000;
 	info.szName = szThreadName;
@@ -59,6 +69,7 @@ void SetThreadName(LPCSTR szThreadName) {
 		RaiseException(MS_VC_EXCEPTION, 0, sizeof(info) / sizeof(DWORD), (ULONG_PTR *)&info);
 	}
 	__except (EXCEPTION_CONTINUE_EXECUTION) {}
+#endif
 }
 
 void sleep_for(int ms) {

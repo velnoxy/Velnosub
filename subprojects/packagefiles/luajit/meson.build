@@ -37,4 +37,4 @@ endif
 
 subdir('src')
 
-luajit_dep = declare_dependency(link_with: luajit_lib, include_directories: src_inc)
+luajit_dep = declare_dependency(link_with: luajit_lib, include_directories: src_inc, sources: luajit_h)

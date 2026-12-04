@@ -125,8 +125,9 @@ if android_cross
         compile_args: ['-isystem', meson.get_external_property('boost_includedir')])
 else
     if not get_option('local_boost')
+        system_module = host_machine.system() == 'windows' and get_option('velnosub_mobile') ? [] : ['system']
         boost_dep = dependency('boost', version: '>=1.70.0',
-                            modules: boost_modules + ['system'],
+                            modules: boost_modules + system_module,
                             required: false,
                             static: get_option('default_library') == 'static')
     endif
@@ -143,6 +144,9 @@ endif
 deps += boost_dep
 if host_machine.system() == 'windows'
     conf.set('BOOST_USE_WINDOWS_H', 1)
+    if get_option('velnosub_mobile')
+        deps += [cc.find_library('shell32'), cc.find_library('ole32')]
+    endif
 endif
 
 deps += dependency('zlib')
@@ -332,7 +336,7 @@ if get_option('vapoursynth').enabled()
     dep_avail += 'VapourSynth'
 endif
 
-if host_machine.system() == 'windows'
+if host_machine.system() == 'windows' and not get_option('velnosub_mobile')
     if not get_option('directsound').disabled()
         dsound_dep = cc.find_library('dsound', required: get_option('directsound'))
         winmm_dep = cc.find_library('winmm', required: get_option('directsound'))
@@ -445,7 +449,12 @@ endif
 
 # velnosub Faz 2: mobil kol GL kullanmaz (GUI yok) — masaüstünde değişmez.
 if not get_option('velnosub_mobile')
-    dep_gl = dependency('gl', required: false)
+    if host_machine.system() == 'darwin'
+        dep_gl = dependency('appleframeworks', modules: ['OpenGL'])
+        conf.set('HAVE_OPENGL_GL_H', 1)
+    else
+        dep_gl = dependency('gl', required: false)
+    endif
     if not dep_gl.found()
         if host_machine.system() == 'windows'
             dep_gl = cc.find_library('opengl32', required: false)
@@ -479,7 +488,7 @@ subdir('packages')
 subdir('po')
 subdir('src')
 
-if not meson.is_cross_build()
+if not meson.is_cross_build() and not (host_machine.system() == 'windows' and get_option('velnosub_mobile'))
     subdir('tests')
 endif
 
@@ -519,17 +528,26 @@ if get_option('velnosub_mobile')
         velnosub_core_deps += dependency('libavcodec')
         velnosub_core_deps += dependency('libavutil')
     endif
-    velnosub_core_so = shared_library('velnosub-core',
-        link_whole: [libaegisub, aegisub_core],
-        dependencies: velnosub_core_deps,
-        # P3.2: ffmpeg .a asm tarafından paylaşılabilen genel sembollere adrp
-        # atıfları (örn. fft tabloları) DSO içinde GOT istiyor; bu .so interpozu
-        # hedeflemiyor — Bsymbolic ile semboller bağ içi bağlanır.
-        link_args: conf.has('WITH_VELNOSUB_FFMPEG') ? ['-Wl,-Bsymbolic'] : [],
-        install: true)
+    # Keep the native ABI and its C++ core in one Windows DLL, including
+    # the ASS flyweight pools shared by the parser and editing operations.
+    windows_rust = host_machine.system() == 'windows'
+    if not windows_rust
+        velnosub_core_so = shared_library('velnosub-core',
+            link_whole: [libaegisub, aegisub_core],
+            dependencies: velnosub_core_deps,
+            # P3.2: ffmpeg .a asm tarafından paylaşılabilen genel sembollere adrp
+            # atıfları (örn. fft tabloları) DSO içinde GOT istiyor; bu .so interpozu
+            # hedeflemiyor — Bsymbolic ile semboller bağ içi bağlanır.
+            link_args: conf.has('WITH_VELNOSUB_FFMPEG') ? ['-Wl,-Bsymbolic'] : [],
+            install: true)
+    endif
 
     # P2.2: ASS aç → düzenle → kaydet CLI dumanı (cihazda koşar).
-    abi_luajit = dependency('luajit', required: false)
+    if windows_rust
+        abi_luajit = dependency('luajit', fallback: ['luajit', 'luajit_dep'])
+    else
+        abi_luajit = dependency('luajit', required: false)
+    endif
     if abi_luajit.found()
         luabins_dependencies = [abi_luajit]
         subdir('vendor/luabins/src')

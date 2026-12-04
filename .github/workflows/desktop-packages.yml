@@ -1,0 +1,155 @@
+name: Desktop packages
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [feature]
+    paths:
+      - '.github/workflows/desktop-packages.yml'
+      - 'meson.build'
+      - 'meson_options.txt'
+      - 'src/**'
+      - 'libaegisub/**'
+      - 'automation/**'
+      - 'packages/**'
+      - 'po/**'
+      - 'subprojects/**'
+      - 'tests/**'
+      - 'tools/desktop/**'
+      - 'tools/cross/**'
+      - 'velnosub-ui/**'
+      - 'tools/version.*'
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: |
+          python -m pip install meson==1.7.2 ninja
+          sudo apt-get update
+          sudo apt-get install -y libwxgtk3.2-dev libglu1-mesa-dev libx11-dev libass-dev libfontconfig-dev libfreetype-dev libboost-chrono-dev libboost-filesystem-dev libboost-thread-dev libboost-locale-dev libboost-regex-dev libboost-system-dev libicu-dev zlib1g-dev libasound2-dev libffms2-dev libfftw3-dev libhunspell-dev libuchardet-dev libpulse-dev libopenal-dev libxxhash-dev libgtest-dev libgmock-dev gettext appstream desktop-file-utils xvfb xauth x11-utils
+      - name: Build and test
+        run: |
+          meson setup build --buildtype=release --prefix=/usr -Dbuild_appimage=true -Davisynth=disabled -Dbestsource=disabled -Dvapoursynth=disabled
+          meson compile -C build
+          meson test -C build --print-errorlogs
+      - name: Package and open ASS in AppImage
+        run: |
+          curl --fail --location --retry 3 https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20250213-2/linuxdeploy-x86_64.AppImage -o "$RUNNER_TEMP/linuxdeploy"
+          curl --fail --location --retry 3 https://github.com/AppImage/appimagetool/releases/download/1.9.0/appimagetool-x86_64.AppImage -o "$RUNNER_TEMP/appimagetool"
+          chmod +x "$RUNNER_TEMP/linuxdeploy" "$RUNNER_TEMP/appimagetool"
+          LINUXDEPLOY="$RUNNER_TEMP/linuxdeploy" APPIMAGETOOL="$RUNNER_TEMP/appimagetool" tools/desktop/package-appimage.sh build dist
+          tools/desktop/smoke-linux.sh dist/Velnosub-linux-x86_64.AppImage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Velnosub-linux-x86_64
+          path: dist/Velnosub-linux-x86_64.AppImage
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          path-type: inherit
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-meson
+            mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-nasm
+            mingw-w64-x86_64-pkgconf
+            mingw-w64-x86_64-gettext
+            mingw-w64-x86_64-boost
+            mingw-w64-x86_64-icu
+            mingw-w64-x86_64-ffmpeg
+            mingw-w64-x86_64-libass
+            mingw-w64-x86_64-freetype
+            mingw-w64-x86_64-libiconv
+            mingw-w64-x86_64-zlib
+      - name: Build the native processing DLL
+        shell: msys2 {0}
+        env:
+          CC: gcc
+          CXX: g++
+        run: |
+          meson setup build-windows --buildtype=release -Dvelnosub_mobile=true \
+            -Dcsri=disabled -Dffms2=disabled -Dbestsource=disabled -Davisynth=disabled -Dvapoursynth=disabled \
+            -Dalsa=disabled -Ddirectsound=disabled -Dxaudio2=disabled -Dopenal=disabled \
+            -Dlibpulse=disabled -Dportaudio=disabled -Dfftw3=disabled -Dhunspell=disabled -Duchardet=disabled
+          meson compile -C build-windows velnosub-abi
+          echo "VELNOSUB_MINGW_BIN=$(cygpath -w "$MINGW_PREFIX/bin")" >> "$GITHUB_ENV"
+      - name: Build and test the Rust GUI
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:VELNOSUB_ABI_DIR = (Resolve-Path 'build-windows/tools/cross').Path
+          $env:PATH = "$env:VELNOSUB_ABI_DIR;$env:VELNOSUB_MINGW_BIN;$env:PATH"
+          $env:CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER = Join-Path $env:VELNOSUB_MINGW_BIN 'gcc.exe'
+          $env:CXX = Join-Path $env:VELNOSUB_MINGW_BIN 'g++.exe'
+          $env:AR = Join-Path $env:VELNOSUB_MINGW_BIN 'ar.exe'
+          cargo test --locked --lib --target x86_64-pc-windows-gnu --manifest-path velnosub-ui/Cargo.toml
+          cargo build --locked --release --bin velnosub-ui --target x86_64-pc-windows-gnu --manifest-path velnosub-ui/Cargo.toml
+      - name: Package and smoke test Windows setup and portable builds
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          choco install -y innosetup
+          ./tools/desktop/package-windows.ps1 -BuildDir build-windows -RuntimeBin $env:VELNOSUB_MINGW_BIN -RustExe velnosub-ui/target/x86_64-pc-windows-gnu/release/velnosub-ui.exe -OutputDir dist
+          $fixture = Join-Path $env:RUNNER_TEMP 'Türkçe altyazı.ass'
+          Copy-Item -LiteralPath 'tools/cross/apk-ui/seed/karaskel-dene.ass' -Destination $fixture
+          foreach ($kind in @('setup', 'portable', 'zip')) {
+            $target = Join-Path $env:RUNNER_TEMP "Velnosub-Rust-$kind"
+            if ($kind -eq 'zip') {
+              Expand-Archive -LiteralPath 'dist/Velnosub-windows-x64-portable.zip' -DestinationPath $target
+            } else {
+              $package = (Resolve-Path "dist/Velnosub-windows-x64-$kind.exe").Path
+              $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', ('/DIR="' + $target + '"'))
+              $installer = Start-Process $package -ArgumentList $arguments -Wait -PassThru
+              if ($installer.ExitCode -ne 0) { throw "$kind returned $($installer.ExitCode)" }
+            }
+            $editor = Join-Path $target 'Velnosub.exe'
+            foreach ($file in @('Velnosub.exe', 'velnosub-abi.dll', 'automation/autoload/kara-templater.lua', 'default_config.json')) {
+              if (!(Test-Path -LiteralPath (Join-Path $target $file))) { throw "$kind is missing $file" }
+            }
+            if ((Test-Path (Join-Path $target 'portable.flag')) -ne ($kind -ne 'setup')) { throw "Incorrect $kind configuration" }
+            $process = Start-Process $editor -WorkingDirectory $env:RUNNER_TEMP -ArgumentList ('"' + $fixture + '"') -PassThru
+            try {
+              $opened = $false
+              for ($attempt = 0; $attempt -lt 30; $attempt++) {
+                Start-Sleep -Seconds 1
+                $process.Refresh()
+                if ($process.HasExited) { throw "$kind editor exited with $($process.ExitCode)" }
+                if ($process.MainWindowTitle -like '*Türkçe altyazı.ass*Velnosub*') { $opened = $true; break }
+              }
+              if (!$opened) { throw "$kind did not open the ASS fixture. Window: $($process.MainWindowTitle)" }
+              if (!$process.CloseMainWindow()) { throw "$kind editor did not accept a close request" }
+              if (!$process.WaitForExit(15000)) { throw "$kind editor hung during normal shutdown" }
+              if ($process.ExitCode -ne 0) { throw "$kind editor exited with $($process.ExitCode)" }
+            } finally {
+              if (!$process.HasExited) { Stop-Process -Id $process.Id }
+            }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Velnosub-windows-x64
+          path: dist/Velnosub-windows-x64-*
+          if-no-files-found: error

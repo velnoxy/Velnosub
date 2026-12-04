@@ -30,6 +30,7 @@ namespace {
 	boost::asio::io_context *service;
 	std::function<void (agi::dispatch::Thunk)> invoke_main;
 	std::atomic<uint_fast32_t> threads_running;
+	bool inline_dispatch = false;
 
 	class MainQueue final : public agi::dispatch::Queue {
 		void DoInvoke(agi::dispatch::Thunk&& thunk) override {
@@ -39,7 +40,19 @@ namespace {
 
 	class BackgroundQueue final : public agi::dispatch::Queue {
 		void DoInvoke(agi::dispatch::Thunk&& thunk) override {
-			boost::asio::post(*service, std::move(thunk));
+			if (inline_dispatch) thunk();
+			else boost::asio::post(*service, std::move(thunk));
+		}
+	};
+
+	// The embedded Windows ABI is loaded as a DLL. Its native process
+	// teardown cannot safely wait for an ASIO worker pool under the loader
+	// lock. The serial queue still protects log sinks across caller threads.
+	class InlineQueue final : public agi::dispatch::Queue {
+		std::recursive_mutex mutex;
+		void DoInvoke(agi::dispatch::Thunk&& thunk) override {
+			std::lock_guard<std::recursive_mutex> lock(mutex);
+			thunk();
 		}
 	};
 
@@ -75,6 +88,11 @@ namespace {
 
 namespace agi { namespace dispatch {
 
+void InitInline() {
+	inline_dispatch = true;
+	invoke_main = [](Thunk thunk) { thunk(); };
+}
+
 void Init(std::function<void (Thunk)>&& invoke_main) {
 	static IOServiceThreadPool thread_pool;
 	::service = &thread_pool.io_context;
@@ -106,7 +124,6 @@ void Queue::Async(Thunk&& thunk) {
 void Queue::Sync(Thunk&& thunk) {
 	std::mutex m;
 	std::condition_variable cv;
-	std::unique_lock<std::mutex> l(m);
 	std::exception_ptr e;
 	bool done = false;
 	DoInvoke([&]{
@@ -120,6 +137,7 @@ void Queue::Sync(Thunk&& thunk) {
 		done = true;
 		cv.notify_all();
 	});
+	std::unique_lock<std::mutex> l(m);
 	cv.wait(l, [&]{ return done; });
 	if (e) std::rethrow_exception(e);
 }
@@ -135,7 +153,8 @@ Queue& Background() {
 }
 
 std::unique_ptr<Queue> Create() {
-	return std::unique_ptr<Queue>(new SerialQueue);
+	if (inline_dispatch) return std::make_unique<InlineQueue>();
+	return std::make_unique<SerialQueue>();
 }
 
 } }
