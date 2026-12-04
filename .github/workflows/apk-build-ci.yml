@@ -37,9 +37,22 @@ jobs:
           sudo apt-get install -y ffmpeg meson ninja-build pkg-config gettext libboost-all-dev \
             libicu-dev libass-dev libfreetype-dev libuchardet-dev zlib1g-dev \
             libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev libluajit-5.1-dev
+      # Pin real upstream modules so compatibility is reproducible.
+      - uses: actions/checkout@v4
+        with:
+          repository: TypesettingTools/Yutils
+          ref: 364f8fa5a9d909bcdd77aa6f1fc426a0b73c8187
+          path: .compat/Yutils
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: TypesettingTools/DependencyControl
+          ref: c4101aeed1a92d26b4ada28720dd7e3d5845d3b4
+          path: .compat/DependencyControl
+          persist-credentials: false
       - name: C++ ve Rust testleri
         run: |
-          meson setup build-host-check -Dvelnosub_mobile=true -Dlocal_boost=false \
+          meson setup build-host-check --force-fallback-for=luajit -Dvelnosub_mobile=true -Dlocal_boost=false \
             -Dalsa=disabled -Dopenal=disabled -Dlibpulse=disabled -Dportaudio=disabled \
             -Dffms2=disabled -Dbestsource=disabled -Dvapoursynth=disabled -Davisynth=disabled \
             -Dfftw3=disabled -Dhunspell=disabled -Dbuild_appimage=false
@@ -47,6 +60,7 @@ jobs:
           meson test -C build-host-check --print-errorlogs
           export LD_LIBRARY_PATH="$PWD/build-host-check:$PWD/build-host-check/tools/cross"
           python3 tests/mobile_abi_regression.py
+          python3 tests/third_party_lua_regression.py --yutils .compat/Yutils --dependency-control .compat/DependencyControl
           cd velnosub-ui
           cargo test --locked --lib
 
