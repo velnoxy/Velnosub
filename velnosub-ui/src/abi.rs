@@ -1714,7 +1714,7 @@ pub struct GridApp {
 	#[cfg(target_os = "android")]
 	macro_export: Option<MacroExport>,
 	lua_window: bool,
-	#[cfg(target_os = "android")]
+	#[cfg(any(windows, target_os = "android"))]
 	module_name: String,
 	font_collector: Option<(u64, Vec<FontUsage>)>,
 	command_query: Option<String>,
@@ -1997,7 +1997,7 @@ impl GridApp {
 			#[cfg(target_os = "android")]
 			macro_export: None,
 			lua_window: false,
-			#[cfg(target_os = "android")]
+			#[cfg(any(windows, target_os = "android"))]
 			module_name: String::new(),
 			font_collector: None,
 			command_query: None,
@@ -2531,7 +2531,7 @@ impl GridApp {
 		self.lua_window = true;
 	}
 
-	#[cfg(target_os = "android")]
+	#[cfg(any(windows, target_os = "android"))]
 	fn import_lua_module(&mut self, filename: &str) {
 		let result = (|| -> Result<(), String> {
 			let namespace = self.module_name.trim();
@@ -2540,8 +2540,10 @@ impl GridApp {
 				return Err("Geçerli bir Lua modül adı yaz".into());
 			}
 			let kind = std::path::Path::new(filename).extension().and_then(|extension| extension.to_str())
-				.filter(|kind| matches!(*kind, "lua" | "moon" | "so"))
-				.ok_or("Bir .lua, .moon veya Android .so dosyası seç")?;
+				.filter(|kind| matches!(*kind, "lua" | "moon")
+					|| (cfg!(windows) && *kind == "dll")
+					|| (cfg!(target_os = "android") && *kind == "so"))
+				.ok_or("Bir .lua, .moon veya bu platforma uygun yerel kitaplık seç")?;
 			let root = std::env::var_os("VELNOSUB_MODULE_DIR").ok_or("Modül dizini açılamadı")?;
 			let target = std::path::PathBuf::from(root).join(format!("{}.{}", namespace.replace('.', "/"), kind));
 			let parent = target.parent().unwrap();
@@ -2556,6 +2558,7 @@ impl GridApp {
 			}
 			Ok(())
 		})();
+		#[cfg(target_os = "android")]
 		Self::remove_saf_stage(std::path::Path::new(filename));
 		self.note = match result {
 			Ok(()) => format!("{} modülü yüklendi", self.module_name.trim()),
@@ -2578,12 +2581,19 @@ impl GridApp {
 			if ui.button("Lua / MoonScript dosyası aç…").clicked() {
 				self.tarayici_ac(SecimTur::Lua);
 			}
-			#[cfg(target_os = "android")]
+			#[cfg(any(windows, target_os = "android"))]
 			ui.collapsing("Lua modülü ekle", |ui| {
 				ui.add(TextEdit::singleline(&mut self.module_name)
 					.hint_text("Örnek modül adı: l0.DependencyControl"));
 				if ui.add_enabled(!self.module_name.trim().is_empty(), egui::Button::new("Modül dosyasını seç…")).clicked() {
+					#[cfg(target_os = "android")]
 					self.android_belge_sec(AndroidBelge::LuaModule, 11, "", "");
+					#[cfg(windows)]
+					match crate::windows::file_dialog("Lua modülü seç", "Lua ve yerel modüller\0*.lua;*.moon;*.dll", None, None) {
+						Ok(Some(path)) => self.import_lua_module(&path),
+						Ok(None) => (),
+						Err(error) => self.note = error,
+					}
 				}
 			});
 			if ui.button("Ana harf").clicked() {
