@@ -90,7 +90,7 @@ if windows_rust
         name_prefix: '',
         link_whole: [libaegisub, aegisub_core] + abi_libraries,
         include_directories: [libaegisub_inc, deps_inc, version_inc, velnosub_src_inc],
-        dependencies: abi_deps + velnosub_core_deps + deps_core + [cc.find_library('winmm')],
+        dependencies: abi_deps + velnosub_core_deps + deps_core + [cc.find_library('winmm'), cc.find_library('ws2_32')],
         cpp_args: abi_cpp_args,
         install: true)
 else
