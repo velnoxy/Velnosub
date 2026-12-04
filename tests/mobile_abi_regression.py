@@ -1,5 +1,6 @@
 """Exercise the native mobile ABI using Linux fixtures."""
 import ctypes
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -371,12 +372,21 @@ def test_1080p_seek(abi, workdir):
     assert handle >= 0, abi.velnosub_abi_last_error()
     try:
         pixels = ctypes.create_string_buffer(1920 * 1080 * 4)
+        order = (53, 7, 69, 24, 44, 1, 0, 71, 53)
+        # Establish a sequential decoding reference before testing forward
+        # and reverse seeks. Store digests rather than 72 full HD frames.
+        expected = {}
+        for frame in range(72):
+            assert abi.velnosub_abi_video_frame(handle, frame, pixels, len(pixels)) == len(pixels)
+            if frame in order:
+                expected[frame] = hashlib.sha256(pixels).digest()
+        assert len(set(expected.values())) == len(expected)
         durations = []
-        for frame in (53, 7, 69, 24, 44, 1):
+        for frame in order:
             start = time.perf_counter()
             assert abi.velnosub_abi_video_frame(handle, frame, pixels, len(pixels)) == len(pixels)
             durations.append((time.perf_counter() - start) * 1000)
-        assert len(set(pixels.raw[:16384])) > 1
+            assert hashlib.sha256(pixels).digest() == expected[frame], frame
         print(f"Host 1080p random seeks: {min(durations):.1f}–{max(durations):.1f} ms")
     finally:
         abi.velnosub_abi_video_close(handle)
