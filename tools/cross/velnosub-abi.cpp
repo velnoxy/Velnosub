@@ -339,7 +339,13 @@ int velnosub_abi_set_environment(const char *name, const char *value) {
 int velnosub_abi_init(const char *config_json_path) {
 	if (g_ready) return 0;
 	try {
+#ifdef _WIN32
+		// DLL process detach happens after other threads have been terminated.
+		// Do not create an ASIO pool whose destructor waits for those threads.
+		agi::dispatch::InitInline();
+#else
 		agi::dispatch::Init([](agi::dispatch::Thunk f) { f(); });
+#endif
 		agi::log::log = new agi::log::LogSink;
 		std::string const cfg_text = read_all(
 			config_json_path && *config_json_path ? config_json_path : "default_config.json");

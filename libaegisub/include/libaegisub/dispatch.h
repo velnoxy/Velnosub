@@ -38,6 +38,11 @@ namespace agi {
 		/// @param invoke_main A function which invokes the thunk on the GUI thread
 		void Init(std::function<void (Thunk)>&& invoke_main);
 
+		/// Initialize an embedded ABI without persistent dispatch workers.
+		/// Must be called before creating queues; serial queues run immediately
+		/// under a recursive mutex, and Main/Background run on the caller.
+		void InitInline();
+
 		/// Get the main queue, which runs on the GUI thread
 		Queue& Main();
 

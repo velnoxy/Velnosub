@@ -75,6 +75,17 @@ runner = executable(
 )    
 test('gtest main', runner, protocol: 'gtest')
 
+# Separate process: inline dispatch must be initialized before any queue.
+dispatch_inline_regression = executable(
+    'dispatch-inline-regression',
+    'dispatch_inline_regression.cpp',
+    include_directories: [libaegisub_inc, deps_inc],
+    dependencies: [boost_dep],
+    link_with: libaegisub,
+)
+test('inline dispatch regression', dispatch_inline_regression)
+
+
 
 # setup test env
 if host_machine.system() == 'windows'
