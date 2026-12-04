@@ -7,6 +7,7 @@ or installs packages from a DependencyControl feed.
 import argparse
 import ctypes
 import os
+import tempfile
 from pathlib import Path
 
 from mobile_abi_regression import ROOT, INCLUDES, macro_names
@@ -53,6 +54,29 @@ aegisub.register_macro("Upstream geometry and versions", "", function() end)
 """
     assert b"Upstream geometry and versions" in macro_names(abi, script.encode())
     print("Lua 5.2 compatibility, upstream Yutils and DependencyControl version checks passed")
+    # Exercise the real DependencyControl entry point with an isolated
+    # writable profile; no updater/feed/network operations are requested.
+    with tempfile.TemporaryDirectory(prefix="velnosub-depctrl-") as profile:
+        names = ("VELNOSUB_USER_DIR", "VELNOSUB_CACHE", "VELNOSUB_DATA_DIR")
+        previous = {name: os.environ.get(name) for name in names}
+        try:
+            for name in names:
+                os.environ[name] = profile
+            script = f"package.path = {lua_string(prefix)} .. package.path\n" + """
+local dc = require("l0.DependencyControl")
+assert(dc.SemanticVersion:check("1.2.3", "1.2.0"))
+assert(require("json").decode('{"answer":42}').answer == 42)
+aegisub.register_macro("DependencyControl Core", "", function() end)
+"""
+            assert b"DependencyControl Core" in macro_names(abi, script.encode())
+            assert (Path(profile) / "config/l0.DependencyControl.json").is_file()
+        finally:
+            for name, value in previous.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
+    print("Upstream DependencyControl core initialization and configuration passed")
 
     # Run ILL in its supported standalone mode, independently of the
     # DependencyControl updater. Load its real JSON dependency explicitly.
