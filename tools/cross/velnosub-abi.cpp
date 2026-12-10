@@ -2085,14 +2085,22 @@ int velnosub_abi_dialog_close(int h) {
 
 using VideoCancel = int (*)(const void *);
 
+// Video dizinleme ilerlemesi: dizinleyici iş parçacığı yazar, arayüz iş
+// parçacığı `velnosub_abi_video_progress` ile okur. Kilit gerekmez.
+static std::atomic<int64_t> g_video_progress_cur{0};
+static std::atomic<int64_t> g_video_progress_total{0};
+
 class VideoIndexRunner final : public agi::BackgroundRunner, private agi::ProgressSink {
 	VideoCancel cancel;
 	const void *state;
 
-	void SetIndeterminate() override {}
+	void SetIndeterminate() override { g_video_progress_total.store(0); }
 	void SetTitle(std::string const&) override {}
 	void SetMessage(std::string const&) override {}
-	void SetProgress(int64_t, int64_t) override {}
+	void SetProgress(int64_t cur, int64_t max) override {
+		g_video_progress_cur.store(cur);
+		g_video_progress_total.store(max);
+	}
 	void Log(std::string const&) override {}
 	void SetStayOpen(bool) override {}
 	bool IsCancelled() override { return cancel && cancel(state); }
@@ -2105,6 +2113,8 @@ public:
 int velnosub_abi_video_open_cancel(const char *path, VideoCancel cancel, const void *state) {
 	if (!g_ready) { set_err("init çağrılmadı"); return -1; }
 	if (!path || !*path) { set_err("video yolu boş"); return -1; }
+	g_video_progress_cur.store(0);
+	g_video_progress_total.store(0);
 	try {
 		VideoIndexRunner runner(cancel, state);
 		auto prov = VideoProviderFactory::GetProvider(utf8_path(path), std::string(), &runner);
@@ -2122,6 +2132,22 @@ int velnosub_abi_video_open_cancel(const char *path, VideoCancel cancel, const v
 
 int velnosub_abi_video_open(const char *path) {
 	return velnosub_abi_video_open_cancel(path, nullptr, nullptr);
+}
+
+// Süren video dizinlemesinin ilerlemesi, binde (0..1000). Süre bilinmiyorsa
+// ya da henüz bildirim yoksa -1. `reset` sıfırdan farklıysa önce sayacı
+// sıfırlar (yeni açılıştan önce bayat değerin görünmesini önler).
+int velnosub_abi_video_progress(int reset) {
+	if (reset) {
+		g_video_progress_cur.store(0);
+		g_video_progress_total.store(0);
+		return -1;
+	}
+	int64_t const total = g_video_progress_total.load();
+	if (total <= 0) return -1;
+	int64_t const cur = g_video_progress_cur.load();
+	int64_t const permille = cur * 1000 / total;
+	return static_cast<int>(permille < 0 ? 0 : (permille > 1000 ? 1000 : permille));
 }
 
 int velnosub_abi_video_info(int h, char *buf, int buflen) {

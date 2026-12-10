@@ -137,6 +137,8 @@ extern "C" {
 	fn velnosub_abi_video_timeline(h: c_int, times: *mut c_int, count: c_int) -> c_int;
 	fn velnosub_abi_video_keyframes(h: c_int, frames: *mut c_int, count: c_int) -> c_int;
 	fn velnosub_abi_video_close(h: c_int);
+	/// Süren video dizinlemesinin ilerlemesi, binde (0..1000); bilinmiyorsa -1.
+	fn velnosub_abi_video_progress(reset: c_int) -> c_int;
 	// P4.6 dilim 1 ABI: libass önizleme (C özneli; alfa deposit dilim 2)
 	fn velnosub_abi_render_open(
 		h: c_int, gen: c_int, yuk: c_int,
@@ -463,7 +465,9 @@ impl VideoSection {
 	/// Video ölçeği ve en-boy oranı seçicileri. `etiketli` kapalıysa kısa
 	/// etiketlerle tek satıra sığar (masaüstü video denetim satırı).
 	fn olcek_secimi(&mut self, ui: &mut egui::Ui, etiketli: bool) {
-		ui.label(if etiketli { "Video ölçeği" } else { "Ölçek" });
+		if etiketli {
+			ui.label("Video ölçeği");
+		}
 		egui::ComboBox::from_id_salt("video-zoom")
 			.selected_text(self.olcek_yuzdesi.map_or_else(|| "Sığdır".into(), |percent| format!("%{percent}")))
 			.show_ui(ui, |choices| {
@@ -471,8 +475,12 @@ impl VideoSection {
 				for percent in [25, 50, 75, 100, 125, 150, 200] {
 					choices.selectable_value(&mut self.olcek_yuzdesi, Some(percent), format!("%{percent}"));
 				}
-			});
-		ui.label(if etiketli { "En-boy oranı" } else { "Oran" });
+			})
+			.response
+			.on_hover_text("Video ölçeği");
+		if etiketli {
+			ui.label("En-boy oranı");
+		}
 		egui::ComboBox::from_id_salt("video-aspect")
 			.selected_text(self.preview_ratio.map_or_else(|| "Kaynak".into(), |ratio| format!("{ratio:.2}:1")))
 			.show_ui(ui, |choices| {
@@ -483,7 +491,9 @@ impl VideoSection {
 				if let Some(ratio) = self.preview_ratio.as_mut() {
 					choices.add(egui::DragValue::new(ratio).range(0.25..=4.0).speed(0.01).fixed_decimals(3));
 				}
-			});
+			})
+			.response
+			.on_hover_text("En-boy oranı");
 	}
 
 	fn kare_zamani(&self, frame: i32) -> i32 {
@@ -1575,38 +1585,123 @@ struct ReadyVideo {
 	first_frame: egui::ColorImage,
 }
 
-fn video_loading_dialog(ctx: &egui::Context, title: &str, cancellable: bool) -> bool {
-	let response = egui::Modal::new(egui::Id::unique("video-loading")).show(ctx, |ui| {
-		let width = (ctx.content_rect().width() - 52.0).clamp(130.0, 300.0);
-		ui.set_width(width);
-		ui.heading(title);
-		ui.add_space(6.0);
-		let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 22.0), egui::Sense::hover());
-		let painter = ui.painter_at(rect);
-		let time = ui.input(|input| input.time);
-		let wave_phase = (time * 2.2).fract() as f32;
-		let accent = ui.visuals().selection.bg_fill;
-		let center = rect.center().y;
-		painter.line_segment(
-			[egui::pos2(rect.left() + 2.0, center), egui::pos2(rect.right() - 2.0, center)],
-			egui::Stroke::new(3.0, ui.visuals().widgets.inactive.bg_fill),
-		);
-		let head = (time / 1.55).fract() as f32 * 1.40 - 0.02;
-		let start = (head - 0.38).clamp(0.0, 1.0);
-		let end = head.clamp(0.0, 1.0);
-		if start < end {
-			let points = (0..=40).map(|index| {
-				let fraction = egui::lerp(start..=end, index as f32 / 40.0);
-				let x = egui::lerp(rect.left() + 2.0..=rect.right() - 2.0, fraction);
-				let phase = (x / 30.0 - wave_phase) * std::f32::consts::TAU;
-				egui::pos2(x, center + phase.sin() * 4.0)
-			}).collect();
-			painter.add(egui::Shape::line(points, egui::Stroke::new(3.0, accent)));
+/// Material 3 (expressive) dalgalı doğrusal ilerleme göstergesi.
+/// `ilerleme`: `Some(0..=1)` kesin ilerleme, `None` belirsiz (kayan parça).
+/// Etkin çubuk birincil renkte (`selection.bg_fill`) ve dalgalıdır; dalga
+/// başta ve sonda sönümlenir. İz, birincil rengin soluk halidir; ilerleme
+/// bitmeden sağ uçta durdurma noktası (stop indicator) durur.
+/// `zemin`: izi opak karıştırmak için üzerinde durduğu yüzey rengi.
+fn m3_dalgali_ilerleme(ui: &mut egui::Ui, genislik: f32, ilerleme: Option<f32>, zemin: egui::Color32) {
+	const YUKSEKLIK: f32 = 16.0;
+	const KALINLIK: f32 = 4.0;
+	const GENLIK: f32 = 3.0;
+	const DALGA_BOYU: f32 = 40.0;
+	const BOSLUK: f32 = 4.0;
+	const HIZ: f32 = 28.0;
+
+	let (rect, _) = ui.allocate_exact_size(egui::vec2(genislik, YUKSEKLIK), egui::Sense::hover());
+	let painter = ui.painter_at(rect);
+	let renk = ui.visuals().selection.bg_fill;
+	let iz = zemin.lerp_to_gamma(renk, 0.30);
+	// animation_time == 0 (azaltılmış hareket): dalga kaymaz, parça kaymaz.
+	let hareket = ui.style().animation_time > 0.0;
+	let zaman = if hareket { ui.input(|input| input.time) as f32 } else { 0.0 };
+	let yaricap = KALINLIK / 2.0;
+	let sol = rect.left() + yaricap;
+	let sag = rect.right() - yaricap;
+	let orta = rect.center().y;
+	let x_of = |oran: f32| egui::lerp(sol..=sag, oran);
+
+	let (bas, son) = match ilerleme {
+		Some(oran) => (0.0, oran.clamp(0.0, 1.0)),
+		None => {
+			let ucu = (zaman / 1.55).fract() * 1.40 - 0.02;
+			((ucu - 0.38).clamp(0.0, 1.0), ucu.clamp(0.0, 1.0))
 		}
-		ui.add_space(6.0);
-		cancellable && ui.add(
-			egui::Button::new("İptal").min_size(egui::vec2(68.0, 44.0)),
-		).clicked()
+	};
+
+	let iz_ciz = |x0: f32, x1: f32| {
+		if x1 > x0 {
+			painter.line_segment([egui::pos2(x0, orta), egui::pos2(x1, orta)], egui::Stroke::new(KALINLIK, iz));
+			painter.circle_filled(egui::pos2(x0, orta), yaricap, iz);
+			painter.circle_filled(egui::pos2(x1, orta), yaricap, iz);
+		}
+	};
+	// Etkin parçanın solundaki iz (yalnız belirsiz kipte) ve sağındaki iz.
+	if bas > 0.0 {
+		iz_ciz(x_of(0.0), x_of(bas) - yaricap - BOSLUK);
+	}
+	let iz_baslangic = x_of(son) + yaricap + BOSLUK;
+	iz_ciz(iz_baslangic, x_of(1.0));
+	// Durdurma noktası: iz bitmeden sağ uçta.
+	if son < 0.98 && x_of(1.0) - iz_baslangic > 3.0 * KALINLIK {
+		painter.circle_filled(egui::pos2(x_of(1.0), orta), yaricap * 0.75, renk);
+	}
+
+	// Etkin dalgalı parça; kesin kipte %10'a kadar büyür, %95'ten sonra söner.
+	let genlik = GENLIK * match ilerleme {
+		Some(oran) => (oran / 0.10).clamp(0.0, 1.0) * ((1.0 - oran) / 0.05).clamp(0.0, 1.0),
+		None => 1.0,
+	};
+	let (x0, x1) = (x_of(bas), x_of(son));
+	if x1 - x0 < 1.0 {
+		if son > 0.0 || ilerleme.is_some() {
+			painter.circle_filled(egui::pos2(x0, orta), yaricap, renk);
+		}
+		return;
+	}
+	let adim = 1.5;
+	let nokta_sayisi = ((x1 - x0) / adim).ceil().max(1.0) as usize;
+	let noktalar = (0..=nokta_sayisi).map(|i| {
+		let x = (x0 + i as f32 * adim).min(x1);
+		let faz = (x - zaman * HIZ) / DALGA_BOYU * std::f32::consts::TAU;
+		egui::pos2(x, orta + faz.sin() * genlik)
+	}).collect::<Vec<_>>();
+	let uc_basi = noktalar[0];
+	let uc_sonu = noktalar[noktalar.len() - 1];
+	painter.add(egui::Shape::line(noktalar, egui::Stroke::new(KALINLIK, renk)));
+	painter.circle_filled(uc_basi, yaricap, renk);
+	painter.circle_filled(uc_sonu, yaricap, renk);
+}
+
+fn video_loading_dialog(ctx: &egui::Context, title: &str, cancellable: bool) -> bool {
+	video_loading_dialog_progress(ctx, title, None, None, cancellable)
+}
+
+/// Material 3 yükleme iletişim kutusu: başlık, destek metni, dalgalı ilerleme
+/// ve sağda hizalı metin düğmesi. `ilerleme` verilirse gösterge kesindir.
+/// İptal istenirse (düğme ya da Escape) `true` döner.
+fn video_loading_dialog_progress(
+	ctx: &egui::Context, title: &str, destek: Option<&str>, ilerleme: Option<f32>, cancellable: bool,
+) -> bool {
+	let stil = ctx.global_style();
+	let metin = stil.visuals.text_color();
+	let birincil = stil.visuals.selection.bg_fill;
+	// M3 "surface container high": yüzey, metin rengine doğru %8 karışır.
+	let kap = stil.visuals.window_fill.lerp_to_gamma(metin, 0.08);
+	let cerceve = egui::Frame::new()
+		.fill(kap)
+		.corner_radius(28)
+		.inner_margin(egui::Margin::same(24))
+		.shadow(stil.visuals.popup_shadow);
+	let response = egui::Modal::new(egui::Id::unique("video-loading")).frame(cerceve).show(ctx, |ui| {
+		let width = (ctx.content_rect().width() - 96.0).clamp(130.0, 312.0);
+		ui.set_width(width);
+		ui.label(RichText::new(title).size(22.0).color(metin));
+		if let Some(destek) = destek {
+			ui.add_space(8.0);
+			ui.label(RichText::new(destek).size(14.0).color(stil.visuals.weak_text_color()));
+		}
+		ui.add_space(20.0);
+		m3_dalgali_ilerleme(ui, width, ilerleme, kap);
+		ui.add_space(24.0);
+		ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+			cancellable && ui.add(
+				egui::Button::new(RichText::new("İptal").size(14.0).strong().color(birincil))
+					.frame(false)
+					.min_size(egui::vec2(64.0, 40.0)),
+			).clicked()
+		}).inner
 	});
 	ctx.request_repaint_after(std::time::Duration::from_millis(16));
 	// Clicking outside the window must not accidentally cancel an open.
@@ -1992,6 +2087,19 @@ fn system_appearance() -> [u32; 5] {
 	}
 	#[cfg(not(target_os = "android"))]
 	{ [0; 5] }
+}
+
+/// Tek satırlık metin alanını görünür kenarlıkla çizer (Aegisub'daki gibi).
+/// Varsayılan egui alanı koyu temada zeminle aynı renkte olduğundan
+/// kenarlıksız hâli neredeyse görünmezdi.
+fn cerceveli_alan(ui: &mut egui::Ui, alan: TextEdit<'_>) -> egui::Response {
+	let kenar = ui.visuals().widgets.noninteractive.bg_stroke;
+	egui::Frame::new()
+		.stroke(kenar)
+		.corner_radius(3)
+		.inner_margin(egui::Margin::symmetric(3, 1))
+		.show(ui, |ui| ui.add(alan.frame(egui::Frame::NONE)))
+		.inner
 }
 
 /// Durum mesajı değişince metin kısa bir an vurgulu renkten normale döner:
@@ -4798,7 +4906,7 @@ impl GridApp {
 			external_times: None,
 			external_keys: None,
 			frame: 0,
-			info: format!("fps:{fps:.3} {bilgi}"),
+			info: bilgi.clone(),
 			dok: Some(texture),
 			olcek_yuzdesi: None,
 			preview_ratio: None,
@@ -8527,6 +8635,8 @@ impl GridApp {
 		let (send, result) = std::sync::mpsc::channel();
 		let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
 		let worker_cancel = cancel.clone();
+		// Önceki açılıştan kalan ilerleme (%100) yeni pencerede görünmesin.
+		unsafe { velnosub_abi_video_progress(1) };
 		match std::thread::Builder::new().name("velnosub-video".into()).spawn(move || {
 			let result = CString::new(input.as_str()).map_err(|error| error.to_string()).and_then(|path| {
 				let h = unsafe {
@@ -8577,8 +8687,18 @@ impl GridApp {
 			video_loading_dialog(ctx, "Video dosyası alınıyor…", false);
 			return;
 		}
-		if self.pending_video.is_some() && video_loading_dialog(ctx, "Video hazırlanıyor…", true) {
-			self.cancel_video_open();
+		if self.pending_video.is_some() {
+			// Dizinleyici ilerlemeyi binde olarak bildirir; bilinmiyorsa -1 ve
+			// gösterge belirsiz kipte kalır.
+			let binde = unsafe { velnosub_abi_video_progress(0) };
+			let ilerleme = (binde >= 0).then(|| binde as f32 / 1000.0);
+			let destek = match ilerleme {
+				Some(oran) => format!("Kareler dizinleniyor · %{}", (oran * 100.0).round() as u32),
+				None => "Kareler dizinleniyor".to_owned(),
+			};
+			if video_loading_dialog_progress(ctx, "Video hazırlanıyor", Some(&destek), ilerleme, true) {
+				self.cancel_video_open();
+			}
 		}
 	}
 
@@ -9249,20 +9369,12 @@ impl GridApp {
 				stil_penceresi = true;
 			}
 			let kalan = (h.available_width() - 56.0).max(120.0);
-			if TextEdit::singleline(&mut oyuncu)
-				.hint_text("Oyuncu")
-				.desired_width(kalan * 0.5)
-				.show(h)
-				.response
+			if cerceveli_alan(h, TextEdit::singleline(&mut oyuncu).hint_text("Oyuncu").desired_width(kalan * 0.5))
 				.changed()
 			{
 				yazi.push(Yazi::OyuncuVal(i, oyuncu.clone()));
 			}
-			if TextEdit::singleline(&mut etki)
-				.hint_text("Efekt")
-				.desired_width(kalan * 0.5)
-				.show(h)
-				.response
+			if cerceveli_alan(h, TextEdit::singleline(&mut etki).hint_text("Efekt").desired_width(kalan * 0.5))
 				.changed()
 			{
 				yazi.push(Yazi::EtkiVal(i, etki.clone()));
@@ -9284,7 +9396,7 @@ impl GridApp {
 			}
 			// 10 karakterlik tek aralıklı saat dizgesi + iç boşluk için yeterli genişlik.
 			const SAAT_GEN: f32 = 104.0;
-			if h.add(TextEdit::singleline(&mut bas)
+			if cerceveli_alan(h, TextEdit::singleline(&mut bas)
 				.desired_width(SAAT_GEN)
 				.font(egui::TextStyle::Monospace))
 				.on_hover_text("Başlangıç")
@@ -9295,7 +9407,7 @@ impl GridApp {
 					Err(e) => hatalar.push(e),
 				}
 			}
-			if h.add(TextEdit::singleline(&mut son)
+			if cerceveli_alan(h, TextEdit::singleline(&mut son)
 				.desired_width(SAAT_GEN)
 				.font(egui::TextStyle::Monospace))
 				.on_hover_text("Bitiş")
@@ -9306,7 +9418,7 @@ impl GridApp {
 					Err(e) => hatalar.push(e),
 				}
 			}
-			if h.add(TextEdit::singleline(&mut sure_metni)
+			if cerceveli_alan(h, TextEdit::singleline(&mut sure_metni)
 				.desired_width(SAAT_GEN)
 				.font(egui::TextStyle::Monospace))
 				.on_hover_text("Süre")
@@ -9324,9 +9436,12 @@ impl GridApp {
 				h.add(egui::DragValue::new(kenar).range(0..=i32::MAX).clamp_existing_to_range(false))
 					.on_hover_text(ipucu);
 			}
-			h.separator();
+		});
+		// Satır 3: etiket düğmeleri ve CPS. Ayrı satır, ikinci satırın dar
+		// panelde ortadan bölünmesini önler.
+		ui.horizontal_wrapped(|h| {
 			for (ad, etiket) in TAGS {
-				if h.small_button(RichText::new(ad).strong()).clicked() {
+				if h.button(ad).clicked() {
 					let konum = imlec.min(metin.chars().count());
 					let bayt = metin.char_indices().nth(konum).map(|(b, _)| b).unwrap_or(metin.len());
 					let (ilk, geri) = metin.split_at(bayt);
@@ -9888,6 +10003,27 @@ mod tests {
 		};
 		assert!(!frame(0.8, Some(escape()), false).0);
 		assert!(frame(1.0, Some(escape()), true).0);
+	}
+
+	#[test]
+	fn video_loading_progress_lengthens_the_active_indicator() {
+		let ctx = egui::Context::default();
+		let frame = |ilerleme: Option<f32>| {
+			let input = egui::RawInput {
+				screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(360.0, 760.0))),
+				time: Some(0.5),
+				..Default::default()
+			};
+			let mut output = ctx.run_ui(input, |ui| {
+				video_loading_dialog_progress(ui.ctx(), "Video hazırlanıyor", Some("Kareler dizinleniyor"), ilerleme, true);
+			});
+			output.textures_delta.clear();
+			output.shapes
+		};
+		// İlk kareler pencere boyutlandırma turudur; ölçüm sonrasına bırakılır.
+		frame(Some(0.5));
+		frame(Some(0.5));
+		assert_ne!(frame(Some(0.2)), frame(Some(0.8)), "etkin çubuk ilerlemeyle değişmeli");
 	}
 
 	#[test]

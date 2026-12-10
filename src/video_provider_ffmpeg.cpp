@@ -122,6 +122,17 @@ class FFmpegVideoProvider final : public VideoProvider {
 
 	void index_frames(agi::ProgressSink *progress) {
 		int64_t pts;
+		// İlerleme: son çözümlü karenin sunum zamanı / akış süresi (ms).
+		// Süre bilinmiyorsa gösterge belirsiz (indeterminate) kalır.
+		AVStream *st = fmt->streams[stream_idx];
+		const int64_t first_pts = st->start_time != AV_NOPTS_VALUE ? st->start_time : 0;
+		int64_t total_ms = 0;
+		if (st->duration != AV_NOPTS_VALUE && st->duration > 0)
+			total_ms = av_rescale_q(st->duration, st->time_base, {1, 1000});
+		else if (fmt->duration != AV_NOPTS_VALUE && fmt->duration > 0)
+			total_ms = av_rescale_q(fmt->duration, {1, AV_TIME_BASE}, {1, 1000});
+		if (progress && total_ms <= 0)
+			progress->SetIndeterminate();
 		while (step_decode(pts)) {
 			if (progress && progress->IsCancelled())
 				throw agi::UserCancelException("video dizinleme iptal edildi");
@@ -132,7 +143,15 @@ class FFmpegVideoProvider final : public VideoProvider {
 			if (pts == AV_NOPTS_VALUE || (!frame_pts.empty() && pts <= frame_pts.back()))
 				exact_pts = false;
 			frame_pts.push_back(pts);
+			// Kare başına değil, her 32 karede bir bildir (gereksiz yük olmasın).
+			if (progress && total_ms > 0 && pts != AV_NOPTS_VALUE && (frame_pts.size() & 31) == 0) {
+				int64_t done = av_rescale_q(pts - first_pts, st->time_base, {1, 1000});
+				done = done < 0 ? 0 : (done > total_ms ? total_ms : done);
+				progress->SetProgress(done, total_ms);
+			}
 		}
+		if (progress && total_ms > 0)
+			progress->SetProgress(total_ms, total_ms);
 		if (frame_pts.empty())
 			throw VideoOpenError("ffmpeg video provider: okunabilir video karesi yok");
 		if (exact_pts && frame_pts.size() > 1) {
