@@ -177,7 +177,7 @@ static DOCUMENT_ACTIVITY: std::sync::Mutex<Option<android_activity::AndroidApp>>
 #[cfg(target_os = "android")]
 #[no_mangle]
 fn android_main(app: android_activity::AndroidApp) {
-	*DOCUMENT_ACTIVITY.lock().unwrap() = Some(app.clone());
+	*DOCUMENT_ACTIVITY.lock().unwrap_or_else(|e| e.into_inner()) = Some(app.clone());
 	// --- alpha kapsam (ruling 5): asset kopyası + tek örnek açılış ---
 	// internal_data_path: android-activity-0.6.1/src/lib.rs:1272
 	let _ = BAS.set(std::time::Instant::now());

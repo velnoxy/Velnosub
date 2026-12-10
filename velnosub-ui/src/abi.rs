@@ -81,6 +81,8 @@ extern "C" {
 	) -> c_int;
 	fn velnosub_abi_macro_continue(token: c_int, button: c_int, result: *mut c_int) -> c_int;
 	fn velnosub_abi_macro_abort(token: c_int);
+	// Yalnız Android yolunda çağrılır (filtreli_disari_aktar); host'ta ölü görünür.
+	#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 	fn velnosub_abi_run_script(
 		h: c_int, row: c_int, shim: *const c_char, script: *const c_char,
 		name: *const c_char, path: *const c_char,
@@ -93,6 +95,8 @@ extern "C" {
 	fn velnosub_abi_line_delete(h: c_int, idx: c_int) -> c_int;
 	fn velnosub_abi_style_of(h: c_int, idx: c_int, buf: *mut c_char, buflen: c_int) -> c_int;
 	fn velnosub_abi_style_edit_size(h: c_int, idx: c_int, size: f64) -> c_int;
+	// ABI'nin parçası (abi-smoke ve regresyon testleri kullanır); UI henüz çağırmıyor.
+	#[allow(dead_code)]
 	fn velnosub_abi_style_edit_name(h: c_int, idx: c_int, name: *const c_char) -> c_int;
 	fn velnosub_abi_style_write(h: c_int, idx: c_int, dizge: *const c_char) -> c_int;
 	fn velnosub_abi_style_add(h: c_int, ad: *const c_char) -> c_int;
@@ -108,6 +112,7 @@ extern "C" {
 	) -> c_int;
 	fn velnosub_abi_dialog_set(h: c_int, idx: c_int, deger: *const c_char) -> c_int;
 	fn velnosub_abi_dialog_show(h: c_int, dugme: c_int) -> c_int;
+	#[allow(dead_code)]
 	fn velnosub_abi_dialog_showid(h: c_int) -> c_int;
 	fn velnosub_abi_dialog_close(h: c_int);
 	fn velnosub_ui_save_document(h: c_int, out_path: *const c_char) -> c_int;
@@ -152,6 +157,7 @@ extern "C" {
 	fn velnosub_abi_catalog_import(h: c_int, path: *const c_char) -> c_int;
 	fn velnosub_abi_kanji_match(h: c_int, row: c_int, offset: c_int, destination: *const c_char,
 		source_length: *mut c_int, destination_length: *mut c_int) -> c_int;
+	#[allow(dead_code)]
 	fn velnosub_abi_render_line(
 		h: c_int, idx: c_int, ms: c_int, buf: *mut u8, buflen: c_int,
 	) -> c_int;
@@ -435,7 +441,7 @@ fn video_kare(handle: c_int, frame: c_int, width: usize, height: usize) -> Resul
 /// BGRA bayt düzenini egui ColorImage'e bük (R/B takası, alfa doygun).
 fn bgra_to_image(d: &[u8], w: usize, hgt: usize) -> egui::ColorImage {
 	let mut pixels = Vec::with_capacity(w * hgt);
-	for p in d.chunks_exact(4) {
+	for p in d.as_chunks::<4>().0 {
 		pixels.push(egui::Color32::from_rgba_unmultiplied(p[2], p[1], p[0], 255));
 	}
 	egui::ColorImage {
@@ -882,7 +888,10 @@ fn dondur_tutamac(bb: egui::Rect, aci: f32) -> egui::Pos2 {
 }
 
 /// Mevcut dikdörtgen clip'i oku. Vektör/bozuk clip `Err` döner.
-fn clip_dik_oku(metin: &str) -> Result<Option<((f64, f64, f64, f64), bool)>, ()> {
+/// (sol, üst, sağ, alt) dikdörtgeni ve `iclip` (ters) olup olmadığı.
+type ClipDik = ((f64, f64, f64, f64), bool);
+
+fn clip_dik_oku(metin: &str) -> Result<Option<ClipDik>, ()> {
 	let (ad, ham) = if let Some(v) = ass_tags::etiket_al(metin, "clip") {
 		("clip", v)
 	} else if let Some(v) = ass_tags::etiket_al(metin, "iclip") {
@@ -1323,7 +1332,7 @@ struct MacroForm {
 	dialog: DialogSection,
 }
 
-fn dialog_ayikla(t: &String) -> Option<AlanRow> {
+fn dialog_ayikla(t: &str) -> Option<AlanRow> {
 	let p: Vec<&str> = t.split('|').collect();
 	if p.len() < 4 {
 		return None;
@@ -1959,6 +1968,43 @@ fn system_appearance() -> [u32; 5] {
 	{ [0; 5] }
 }
 
+/// Durum mesajı değişince metin kısa bir an vurgulu renkten normale döner:
+/// "bir şey oldu" geri bildirimi, süs değil (ilke: geri bildirim 100–400 ms).
+/// Durum `GridApp`'te değil egui belleğinde (`salt` başına) tutulur; mesaj
+/// aynı kaldıkça çizim istemez. `animation_time == 0` ise (azaltılmış hareket)
+/// hiç animasyon yapılmaz.
+fn durum_notu(ui: &egui::Ui, salt: &str, note: &str, zayif: bool) -> RichText {
+	const SURE: f64 = 0.4;
+	let visuals = ui.visuals();
+	let son = if zayif { visuals.weak_text_color() } else { visuals.text_color() };
+	let metin = RichText::new(note);
+	if ui.style().animation_time <= 0.0 {
+		return metin.color(son);
+	}
+	let mut h = std::collections::hash_map::DefaultHasher::new();
+	std::hash::Hash::hash(note, &mut h);
+	let imza = std::hash::Hasher::finish(&h);
+	let simdi = ui.input(|i| i.time);
+	let id = egui::Id::unique(("durum_notu", salt));
+	let basla = ui.data_mut(|d| {
+		let kayit = d.get_temp::<(u64, f64)>(id).filter(|k| k.0 == imza).unwrap_or((imza, simdi));
+		d.insert_temp(id, kayit);
+		kayit.1
+	});
+	let t = ((simdi - basla) / SURE).clamp(0.0, 1.0) as f32;
+	if t >= 1.0 {
+		return metin.color(son);
+	}
+	ui.ctx().request_repaint();
+	let ease_out = 1.0 - (1.0 - t).powi(3);
+	metin.color(visuals.strong_text_color().lerp_to_gamma(son, ease_out))
+}
+
+/// Komut paleti girişi: etiket ve uygulamaya uygulanan eylem.
+type KomutEylem = (&'static str, fn(&mut GridApp));
+/// Klasik araç çubuğu girişi: ikon, etiket ve eylem.
+type AracEylem = (&'static str, &'static str, fn(&mut GridApp));
+
 impl GridApp {
 	/// config'i bir kez hazırla; `open` verilmişse dosyayı aç.
 	pub fn new(open: Option<String>, save: Option<String>) -> Self {
@@ -2071,13 +2117,13 @@ impl GridApp {
 		} else {
 			app.new_document();
 		}
-		if let Some(v) = std::env::var("VELNOSUB_VIDEO").ok() {
+		if let Ok(v) = std::env::var("VELNOSUB_VIDEO") {
 			app.video_ac(&v);
 		}
-		if let Some(s) = std::env::var("VELNOSUB_AUDIO").ok() {
+		if let Ok(s) = std::env::var("VELNOSUB_AUDIO") {
 			app.ses_ac(&s);
 		}
-		if let Some(s) = std::env::var("VELNOSUB_DIALOG").ok() {
+		if let Ok(s) = std::env::var("VELNOSUB_DIALOG") {
 			match load_dialog(&s) {
 				Ok(d) => {
 					app.note = format!("form: {} alan", d.alanlar.len());
@@ -2436,7 +2482,7 @@ impl GridApp {
 		let selected = egui::Window::new("Komut paleti").open(&mut open).show(ctx, |ui| {
 			ui.text_edit_singleline(&mut query);
 			let terms = query.to_lowercase();
-			let commands: [(&str, fn(&mut Self)); 19] = [
+			let commands: [KomutEylem; 19] = [
 				("Yeni altyazı", Self::request_new_document),
 				("Altyazı aç", |app| app.tarayici_ac(SecimTur::Altyazi)),
 				("Video aç", |app| app.tarayici_ac(SecimTur::Video)),
@@ -4457,7 +4503,7 @@ impl GridApp {
 		if self.android_belge.is_some() {
 			return;
 		}
-		let app = crate::DOCUMENT_ACTIVITY.lock().unwrap();
+		let app = crate::DOCUMENT_ACTIVITY.lock().unwrap_or_else(|e| e.into_inner());
 		let Some(app) = app.as_ref() else { return };
 		let (Ok(path), Ok(title)) = (CString::new(path), CString::new(title)) else { return };
 		let rc = unsafe { velnosub_abi_document_pick(
@@ -4506,7 +4552,15 @@ impl GridApp {
 			}
 			return;
 		}
-		let path = CStr::from_bytes_until_nul(&buf).unwrap().to_string_lossy();
+		let Ok(path) = CStr::from_bytes_until_nul(&buf) else {
+			// C tarafı yolu NUL ile bitirmediyse çökme yerine işlemi iptal et.
+			if let AndroidBelge::Kaydet(path, _) = &belge {
+				Self::remove_saf_stage(path);
+			}
+			self.note = "dosya yolu okunamadı".into();
+			return;
+		};
+		let path = path.to_string_lossy();
 		match belge {
 			AndroidBelge::LuaModule => self.import_lua_module(&path),
 			AndroidBelge::Ac(SecimTur::Altyazi) => {
@@ -4552,7 +4606,7 @@ impl GridApp {
 			Some(PendingDocumentAction::New) => self.new_document(),
 			#[cfg(target_os = "android")]
 			Some(PendingDocumentAction::Close) => {
-				let activity = crate::DOCUMENT_ACTIVITY.lock().unwrap();
+				let activity = crate::DOCUMENT_ACTIVITY.lock().unwrap_or_else(|e| e.into_inner());
 				if let Some(app) = activity.as_ref() {
 					let rc = unsafe {
 						velnosub_abi_document_pick(app.vm_as_ptr(), app.activity_as_ptr(),
@@ -4815,20 +4869,12 @@ impl GridApp {
 		if self.oniz.h != h {
 			// altyazı kolu değişti: C tarafı abi_close ile şartı zaten
 			// yumlatır; burada yalnız durum sıfır küsur
-			let mut taze = Oniz::default();
-			taze.h = h;
-			taze.gen = gen;
-			taze.yuk = yuk;
-			self.oniz = taze;
+			self.oniz = Oniz { h, gen, yuk, ..Oniz::default() };
 		} else if self.oniz.gen != gen || self.oniz.yuk != yuk {
 			if self.oniz.acik {
 				unsafe { velnosub_abi_render_close(h); }
 			}
-			let mut taze = Oniz::default();
-			taze.h = h;
-			taze.gen = gen;
-			taze.yuk = yuk;
-			self.oniz = taze;
+			self.oniz = Oniz { h, gen, yuk, ..Oniz::default() };
 		}
 		if !self.oniz.denendi {
 			self.oniz.denendi = true;
@@ -5815,8 +5861,8 @@ impl GridApp {
 									}
 								}
 							}
-						} else if resp.clicked() && yakin.is_none() {
-							if ekran.len() >= 2 {
+						} else if resp.clicked() && yakin.is_none()
+							&& ekran.len() >= 2 {
 								let mut en = (0usize, f32::MAX);
 								for i in 0..ekran.len() {
 									let d = kenar_mesafe(
@@ -5856,7 +5902,6 @@ impl GridApp {
 									}
 								}
 							}
-						}
 					}
 				}
 			}
@@ -6481,7 +6526,7 @@ impl GridApp {
 		if let Some(v) = self.video.as_ref().filter(|_| !compact) {
 			ui.label(RichText::new(if v.oynat || v.coz_ms > 0 {
 				// P6.5: oynatma/decode kanıtı — kare ilerliyorsa görünür
-				format!("{} · oynatma: {} ms/kare", &v.info, v.coz_ms)
+				format!("{} · oynatma: {} ms/kare", v.info, v.coz_ms)
 			} else {
 				v.info.clone()
 			}).weak());
@@ -7447,7 +7492,7 @@ impl GridApp {
 						.show_ui(ui, |kut| {
 							for k in 0..9 {
 								kut.selectable_value(
-									&mut secim, k as i32 + 1,
+									&mut secim, k + 1,
 									format!("\u{5c}an{}", k + 1),
 								);
 							}
@@ -7614,7 +7659,7 @@ impl GridApp {
 		let Some(mut form) = self.macro_form.take() else { return };
 		let mut selected = None;
 		let mut abort = false;
-		egui::Modal::new(egui::Id::new("lua_macro_dialog")).show(ctx, |ui| {
+		egui::Modal::new(egui::Id::unique("lua_macro_dialog")).show(ctx, |ui| {
 			ui.heading(&form.name);
 			egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
 				Self::dialog_fields(ui, &mut form.dialog);
@@ -7755,7 +7800,8 @@ impl GridApp {
 				if ui.button("Ayarlar").clicked() {
 					self.ayar_win = true;
 				}
-				ui.label(RichText::new(&self.note).weak());
+				let not = durum_notu(ui, "ayarlar-sekmesi", &self.note, true);
+				ui.label(not);
 			});
 			ui.add_space(6.0);
 		} else {
@@ -7786,7 +7832,8 @@ impl GridApp {
 			}
 			ui.add_space(6.0);
 			if !self.note.is_empty() {
-				ui.label(RichText::new(&self.note).weak());
+				let not = durum_notu(ui, "mobil-kaydet", &self.note, true);
+				ui.label(not);
 			}
 			ui.add_space(6.0);
 		}
@@ -9109,7 +9156,7 @@ impl GridApp {
 			top.separator();
 			ScrollArea::horizontal().id_salt("classic-toolbar").show(top, |top| {
 				top.horizontal(|bar| {
-					let actions: [(&str, &str, fn(&mut Self)); 11] = [
+					let actions: [AracEylem; 11] = [
 						(ikon::ADD, "Yeni altyazı", Self::request_new_document),
 						(ikon::OPEN, "Altyazı aç", |app| app.tarayici_ac(SecimTur::Altyazi)),
 						(ikon::SAVE, "Kaydet", Self::kaydet),
@@ -9144,7 +9191,8 @@ impl GridApp {
 				row.label(format!("{} satır", self.rows.len()));
 				if !self.note.is_empty() && self.note != name {
 					row.separator();
-					row.add(egui::Label::new(&self.note).truncate()).on_hover_text(&self.note);
+					let not = durum_notu(row, "klasik-durum", &self.note, false);
+					row.add(egui::Label::new(not).truncate()).on_hover_text(&self.note);
 				}
 			});
 		});
@@ -9279,7 +9327,7 @@ impl Drop for GridApp {
 		#[cfg(target_os = "android")]
 		{
 			unsafe { velnosub_abi_document_set_wake(None) };
-			*DOCUMENT_UI.lock().unwrap() = None;
+			*DOCUMENT_UI.lock().unwrap_or_else(|e| e.into_inner()) = None;
 			if let Some(snapshot) = self.android_saved_snapshot.take() {
 				Self::remove_saf_stage(&snapshot);
 			}
@@ -9348,7 +9396,7 @@ impl eframe::App for GridApp {
 		#[cfg(target_os = "android")]
 		{
 			{
-				let mut context = DOCUMENT_UI.lock().unwrap();
+				let mut context = DOCUMENT_UI.lock().unwrap_or_else(|e| e.into_inner());
 				if context.is_none() {
 					*context = Some(ui.ctx().clone());
 					unsafe { velnosub_abi_document_set_wake(Some(wake_document_ui)) };
@@ -9466,7 +9514,7 @@ impl eframe::App for GridApp {
 		}
 		match etkin {
 			Duzen::Secim => {
-				CentralPanel::default().show_inside(ui, |su| {
+				CentralPanel::default().show(ui, |su| {
 					self.secim_ekrani(su);
 				});
 			}
