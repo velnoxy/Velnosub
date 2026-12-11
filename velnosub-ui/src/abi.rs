@@ -15,6 +15,7 @@ use egui::{CentralPanel, Color32, Panel, RichText, ScrollArea, TextEdit};
 
 use crate::layout::{self, Yerlesim};
 use crate::ass_tags;
+use crate::presence::{self, Dosya, Presence};
 
 /// P8.1: gömülü Material Icons kod noktaları (assets/MaterialIcons-Regular.ttf).
 /// egui varsayılan yazı tiplerinde bu aralık boştur; font lib.rs'te ailelere
@@ -1827,6 +1828,12 @@ pub struct GridApp {
 	preferred_theme: Option<Tema>,
 	system_colors: bool,
 	high_contrast: bool,
+	/// Discord Rich Presence: açık mı, dosya adı paylaşılsın mı.
+	discord: bool,
+	discord_dosya: bool,
+	presence: Option<Presence>,
+	/// Kimlik yokken her karede yeniden denememek için.
+	presence_denendi: bool,
 	appearance_key: Option<(Tema, u32, u32, bool)>,
 	hotkeys: crate::hotkeys::Hotkeys,
 	hotkeys_window: bool,
@@ -1963,6 +1970,9 @@ pub struct Ayar {
 	pub tema: Option<String>,
 	system_colors: bool,
 	high_contrast: bool,
+	/// Discord durumu: eksikse açık sayılır (varsayılan açık, Ayarlar'dan kapatılır).
+	discord: bool,
+	discord_dosya: bool,
 }
 
 /// `{ "anahtar": "deger" }` biçimi için sade tarayıcı: anahtarı bulup
@@ -1987,6 +1997,8 @@ pub fn ayar_yukle() -> Ayar {
 		tema: None,
 		system_colors: false,
 		high_contrast: false,
+		discord: true,
+		discord_dosya: true,
 	};
 	let icerik = match std::fs::read_to_string(ayar_yolu()) {
 		Ok(k) => k,
@@ -1997,21 +2009,31 @@ pub fn ayar_yukle() -> Ayar {
 		tema: deger_bul(&icerik, "tema"),
 		system_colors: deger_bul(&icerik, "sistem_renkleri").as_deref() == Some("açık"),
 		high_contrast: deger_bul(&icerik, "yüksek_kontrast").as_deref() == Some("açık"),
+		discord: deger_bul(&icerik, "discord").as_deref() != Some("kapalı"),
+		discord_dosya: deger_bul(&icerik, "discord_dosya").as_deref() != Some("kapalı"),
 	}
 }
 
 #[cfg(test)]
 fn ayar_yaz(duzen: &str, tema: &str) -> std::io::Result<()> {
 	let settings = ayar_yukle();
-	write_appearance(duzen, tema, settings.system_colors, settings.high_contrast)
+	write_appearance(
+		duzen, tema, settings.system_colors, settings.high_contrast,
+		settings.discord, settings.discord_dosya,
+	)
 }
 
-fn write_appearance(duzen: &str, tema: &str, system_colors: bool, high_contrast: bool) -> std::io::Result<()> {
+fn write_appearance(
+	duzen: &str, tema: &str, system_colors: bool, high_contrast: bool,
+	discord: bool, discord_dosya: bool,
+) -> std::io::Result<()> {
 	let enabled = |value| if value { "açık" } else { "kapalı" };
 	std::fs::write(
 		ayar_yolu(),
-		format!("{{ \"ui\": \"{duzen}\", \"tema\": \"{tema}\", \"sistem_renkleri\": \"{}\", \"yüksek_kontrast\": \"{}\" }}",
-			enabled(system_colors), enabled(high_contrast)),
+		format!(
+			"{{ \"ui\": \"{duzen}\", \"tema\": \"{tema}\", \"sistem_renkleri\": \"{}\", \"yüksek_kontrast\": \"{}\", \"discord\": \"{}\", \"discord_dosya\": \"{}\" }}\n",
+			enabled(system_colors), enabled(high_contrast), enabled(discord), enabled(discord_dosya),
+		),
 	)
 }
 
@@ -2176,6 +2198,10 @@ impl GridApp {
 			},
 			system_colors: settings.system_colors,
 			high_contrast: settings.high_contrast,
+			discord: settings.discord,
+			discord_dosya: settings.discord_dosya,
+			presence: None,
+			presence_denendi: false,
 			appearance_key: None,
 			hotkeys: crate::hotkeys::Hotkeys::load(&hotkeys_path()),
 			hotkeys_window: false,
@@ -8310,6 +8336,31 @@ impl GridApp {
 		self.aktif = Sekme::Altyazi;
 	}
 
+	/// Discord Rich Presence'ı ayara ve açık belgeye göre başlatır, günceller
+	/// ya da kapatır. Ağır iş ayrı iş parçacığında; burada yalnız karşılaştırma var.
+	fn presence_guncelle(&mut self) {
+		if !self.discord {
+			self.presence = None; // Drop: durumu Discord'dan temizler
+			self.presence_denendi = false;
+			return;
+		}
+		if self.presence.is_none() && !self.presence_denendi {
+			self.presence_denendi = true;
+			self.presence = Presence::baslat();
+		}
+		let dosya = if !self.discord_dosya {
+			Dosya::Gizli
+		} else {
+			match self.path.as_deref().and_then(|yol| std::path::Path::new(yol).file_name()).and_then(|ad| ad.to_str()) {
+				Some(ad) => Dosya::Ad(ad.to_owned()),
+				None => Dosya::Yeni,
+			}
+		};
+		if let Some(presence) = self.presence.as_mut() {
+			presence.guncelle(presence::Durum { dosya });
+		}
+	}
+
 	fn save_appearance(&mut self) {
 		let kayit = match self.duzen {
 			Duzen::Otomatik => "otomatik",
@@ -8323,7 +8374,10 @@ impl GridApp {
 			Some(Tema::Acik) => "acik",
 			None => "sistem",
 		};
-		match write_appearance(kayit, tema_kel, self.system_colors, self.high_contrast) {
+		match write_appearance(
+			kayit, tema_kel, self.system_colors, self.high_contrast,
+			self.discord, self.discord_dosya,
+		) {
 			Ok(()) => self.note = String::new(),
 			Err(e) => {
 				self.note =
@@ -8417,6 +8471,19 @@ impl GridApp {
 				egui::Checkbox::new(&mut self.system_colors, "Duvar kâğıdı renklerini kullan")).changed();
 		}
 		changed |= ui.checkbox(&mut self.high_contrast, "Kontrastı artır").changed();
+		#[cfg(not(target_os = "android"))]
+		{
+			ui.add_space(12.0);
+			ui.label(RichText::new("Discord").strong());
+			ui.add_space(4.0);
+			changed |= ui.checkbox(&mut self.discord, "Discord durumunda göster").changed();
+			changed |= ui
+				.add_enabled(self.discord, egui::Checkbox::new(&mut self.discord_dosya, "Dosya adını da göster"))
+				.changed();
+			if presence::kimlik().is_none() {
+				ui.label(RichText::new("Discord uygulama kimliği tanımlı değil; durum henüz paylaşılmıyor.").weak());
+			}
+		}
 		if changed {
 			self.save_appearance();
 			self.refresh_appearance(ui.ctx());
@@ -9748,6 +9815,7 @@ impl eframe::App for GridApp {
 			self.android_ready = true;
 			crate::not_yaz("A4 editor ready");
 		}
+		self.presence_guncelle();
 		self.ses_yukleme_sonucu(ui);
 		self.video_yukleme_sonucu(ui.ctx());
 		#[cfg(target_os = "android")]

@@ -15,6 +15,7 @@ pub mod visual_geom;
 mod perspective;
 mod video_metadata;
 mod spelling;
+mod presence;
 #[cfg(windows)]
 mod windows;
 

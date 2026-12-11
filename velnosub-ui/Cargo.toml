@@ -29,6 +29,10 @@ features = ["x11"]
 android-activity = "0.6"
 winit = { version = "0.30.13", features = ["android-native-activity"] }
 
+# Discord Rich Presence: yalnız masaüstü (Android'de Discord IPC yok).
+[target.'cfg(not(target_os = "android"))'.dependencies.discord-rich-presence]
+version = "1.1"
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_UI_Controls_Dialogs", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 
