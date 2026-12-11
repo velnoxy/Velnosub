@@ -53,17 +53,17 @@ bool read_file(std::string const &path, std::vector<char> &out) {
 void log_msg(std::string const &s) { fprintf(stderr, "%s\n", s.c_str()); }
 
 // ASS_Image bitmaşı kapsama (coverage) alfa maskesidir (0..255, 255 = tam);
-// renk 0xAARRGGBB ve AA byte'ı 0 = tam opak. İkisinin çarpımı etkiyi verir.
+// renk 0xRRGGBBAA (libass) ve AA byte'ı 0 = tam opak. İkisinin çarpımı etkiyi verir.
 unsigned long compose_frame(ASS_Image *head, std::vector<uint32_t> &buf,
                             int w, int h) {
 	unsigned long glyphs = 0;
 	for (ASS_Image *img = head; img; img = img->next) {
 		if (!img->bitmap || img->w <= 0 || img->h <= 0) continue;
 		uint32_t color = img->color;
-		unsigned alpha = (color >> 24) & 0xFF;          // 0 opak, 255 saydam
-		unsigned r = (color >> 16) & 0xFF;
-		unsigned g = (color >> 8) & 0xFF;
-		unsigned b = color & 0xFF;
+		unsigned r = (color >> 24) & 0xFF;
+		unsigned g = (color >> 16) & 0xFF;
+		unsigned b = (color >> 8) & 0xFF;
+		unsigned alpha = color & 0xFF;                  // 0 opak, 255 saydam
 		for (int yy = 0; yy < img->h; ++yy) {
 			int py = img->dst_y + yy;
 			if (py < 0 || py >= h) continue;

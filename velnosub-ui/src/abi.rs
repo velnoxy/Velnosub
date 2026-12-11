@@ -462,6 +462,48 @@ impl VideoSection {
 		self.external_keys.as_deref().unwrap_or(&self.ana_kareler)
 	}
 
+	/// Geçerli kareden videonun sonuna kadar oynatma penceresi: (başlangıç ms, uzunluk ms).
+	/// Son karedeyse baştan başlar.
+	fn tam_oynatma_penceresi(&self) -> (i64, i64) {
+		let son_kare = (self.kareler - 1).max(0);
+		let son = i64::from(self.kare_zamani(son_kare));
+		let kare_suresi = if son_kare > 0 {
+			(son - i64::from(self.kare_zamani(son_kare - 1))).max(1)
+		} else {
+			40
+		};
+		let bas = if self.frame >= son_kare { 0 } else { i64::from(self.kare_zamani(self.frame)) };
+		let toplam = son + kare_suresi;
+		(bas, (toplam - bas).max(200))
+	}
+
+	/// Oynatmayı başlatır: saat sıfırlanır, ilk kare çizilir, ses hattı için örnek
+	/// ofseti ve adedi `ist`e yazılır (ses işi `self.video` bloğunun dışında yapılır).
+	fn oynatmayi_baslat(&mut self, ist: &mut VideoIstek, ctx: &egui::Context, bas_ms: i64, uzun_ms: i64) {
+		self.oynat = true;
+		self.son_tik = Some(std::time::Instant::now());
+		self.birim = 0.0;
+		self.satir_bas = bas_ms;
+		self.satir_uzun = uzun_ms.max(200);
+		if ist.oyn_rate > 0 {
+			// ses örneği ofseti + adet — v-blok dışı uygulama
+			ist.oynat_d0ornek = (bas_ms * ist.oyn_rate / 1000).clamp(0, ist.oyn_toplam.max(0));
+			ist.oynat_adet = (self.satir_uzun * ist.oyn_rate / 1000)
+				.min((ist.oyn_toplam - ist.oynat_d0ornek).max(0));
+		}
+		// ilk kare = başlangıcın karesi (senkron çapa)
+		let hedef = self.zamandaki_kare(bas_ms);
+		if hedef != self.frame {
+			self.frame = hedef;
+			let t0 = std::time::Instant::now();
+			if let Err(e) = self.cizim_cek(ctx) {
+				ist.v_hata = Some(e);
+			}
+			self.coz_ms = t0.elapsed().as_millis() as u32;
+		}
+		ist.oynat_istek = true;
+	}
+
 	/// Video ölçeği ve en-boy oranı seçicileri. `etiketli` kapalıysa kısa
 	/// etiketlerle tek satıra sığar (masaüstü video denetim satırı).
 	fn olcek_secimi(&mut self, ui: &mut egui::Ui, etiketli: bool) {
@@ -1836,6 +1878,8 @@ pub struct GridApp {
 	presence: Option<Presence>,
 	/// Kimlik yokken her karede yeniden denememek için.
 	presence_denendi: bool,
+	/// Menü/kısayoldan istenen oynatma komutu (bir sonraki karede işlenir).
+	oynat_komutu: Option<OynatKomutu>,
 	appearance_key: Option<(Tema, u32, u32, bool)>,
 	hotkeys: crate::hotkeys::Hotkeys,
 	hotkeys_window: bool,
@@ -1936,6 +1980,16 @@ enum Duzen {
 	Secim,
 	Mobil,
 	Masaustu,
+}
+
+/// Menüden ya da kısayoldan gelen oynatma komutu; `video_denetimleri` işler.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OynatKomutu {
+	/// Geçerli kareden videonun sonuna kadar.
+	Tam,
+	/// Seçili satırın penceresi.
+	Satir,
+	Duraklat,
 }
 
 /// Kullanıcının seçebileceği düzenler; Görünüm menüsü ve Ayarlar penceresi
@@ -2214,6 +2268,7 @@ impl GridApp {
 			discord_dosya: settings.discord_dosya,
 			presence: None,
 			presence_denendi: false,
+			oynat_komutu: None,
 			appearance_key: None,
 			hotkeys: crate::hotkeys::Hotkeys::load(&hotkeys_path()),
 			hotkeys_window: false,
@@ -6480,7 +6535,25 @@ impl GridApp {
 		&mut self, ui: &mut egui::Ui, mobil: bool, compact: bool, alta: bool,
 		ist: &mut VideoIstek,
 	) {
+		let komut = self.oynat_komutu.take();
 		let Some(v) = self.video.as_mut() else { return };
+		// Menü/kısayol komutu: düğmelerle aynı başlatma yolunu kullanır.
+		match komut {
+			Some(OynatKomutu::Duraklat) if v.oynat => {
+				v.oynat = false;
+				v.son_tik = None;
+				ist.dur_istek = true;
+			}
+			Some(OynatKomutu::Tam) if !v.oynat => {
+				let (bas, uzun) = v.tam_oynatma_penceresi();
+				v.oynatmayi_baslat(ist, ui.ctx(), bas, uzun);
+			}
+			Some(OynatKomutu::Satir) if !v.oynat => {
+				let (d0, son) = (ist.oyn_d0, ist.oyn_son);
+				v.oynatmayi_baslat(ist, ui.ctx(), d0, son - d0);
+			}
+			_ => {}
+		}
 		if alta {
 			// Aegisub: kare arama çubuğu videonun hemen altında, tam genişlik.
 			let son = (v.kareler - 1).max(0);
@@ -6513,49 +6586,29 @@ impl GridApp {
 					ist.v_hata = Some(e);
 				}
 			}
-			// P6.4: oynat/dur tekili; ses hattı varsa bayrak COMBO ile
-			// v-blok sonrası berabence işlenir
-			let mut oynat = egui::Button::new(if v.oynat {
-				format!("{} Durdur", ikon::PAUSE)
-			} else {
-				format!("{} Satırı oynat", ikon::PLAY)
-			});
-			if mobil {
-				oynat = oynat.min_size(egui::vec2(0.0, 44.0));
-			}
-			if su.add(oynat).clicked() {
-				if v.oynat {
+			// Oynarken tek "Durdur"; durmuşken "Oynat" (geçerli kareden sona) ve
+			// "Satırı oynat" (seçili satır). Ses hattı varsa bayrak v-blok sonrası beraber işlenir.
+			let boyut = |dugme: egui::Button<'static>| if mobil { dugme.min_size(egui::vec2(0.0, 44.0)) } else { dugme };
+			if v.oynat {
+				if su.add(boyut(egui::Button::new(format!("{} Durdur", ikon::PAUSE)))).clicked() {
 					v.oynat = false;
 					v.son_tik = None;
 					ist.dur_istek = true;
-				} else {
-					// P7.1: oynat = aktif satır penceresi; başlangıç =
-					// geçerli karenin ms'i (kare-odak kuralı)
-					v.oynat = true;
-					v.son_tik = Some(std::time::Instant::now());
-					v.birim = 0.0;
-					v.satir_bas = ist.oyn_d0;
-					v.satir_uzun = (ist.oyn_son - ist.oyn_d0).max(200);
-					if ist.oyn_rate > 0 {
-						// ses örneği ofseti + adet — v-blok dışı uygulama
-						ist.oynat_d0ornek = (ist.oyn_d0 * ist.oyn_rate / 1000)
-							.clamp(0, ist.oyn_toplam.max(0));
-						ist.oynat_adet = ((ist.oyn_son - ist.oyn_d0).max(200)
-							* ist.oyn_rate
-							/ 1000)
-							.min((ist.oyn_toplam - ist.oynat_d0ornek).max(0));
-					}
-					// ilk kare = d0'ın karesi (senkron çapa)
-					let hk = v.zamandaki_kare(ist.oyn_d0);
-					if hk != v.frame {
-						v.frame = hk;
-						let t0 = std::time::Instant::now();
-						if let Err(e) = v.cizim_cek(su.ctx()) {
-							ist.v_hata = Some(e);
-						}
-						v.coz_ms = t0.elapsed().as_millis() as u32;
-					}
-					ist.oynat_istek = true;
+				}
+			} else {
+				if su.add(boyut(egui::Button::new(format!("{} Oynat", ikon::PLAY))))
+					.on_hover_text("Geçerli kareden videonun sonuna kadar oynat (Boşluk)")
+					.clicked()
+				{
+					let (bas, uzun) = v.tam_oynatma_penceresi();
+					v.oynatmayi_baslat(ist, su.ctx(), bas, uzun);
+				}
+				if su.add(boyut(egui::Button::new(format!("{} Satırı oynat", ikon::PLAY))))
+					.on_hover_text("Seçili satırın süresince oynat")
+					.clicked()
+				{
+					let (d0, son) = (ist.oyn_d0, ist.oyn_son);
+					v.oynatmayi_baslat(ist, su.ctx(), d0, son - d0);
 				}
 			}
 			for (label, forward) in [("Önceki ana kare", false), ("Sonraki ana kare", true)]
@@ -9056,11 +9109,14 @@ impl GridApp {
 					m.close();
 				}
 				m.separator();
-				if m.button(format!("{} Oynat / Duraklat", ikon::PLAY)).clicked() {
-					if let Some(v) = self.video.as_mut() {
-						v.oynat = !v.oynat;
-						v.son_tik = None;
-					}
+				let oynuyor = self.video.as_ref().is_some_and(|v| v.oynat);
+				if m.add_enabled(self.video.is_some(), egui::Button::new(format!("{} Oynat / Duraklat", ikon::PLAY))).clicked() {
+					self.oynat_komutu = Some(if oynuyor { OynatKomutu::Duraklat } else { OynatKomutu::Tam });
+					m.close();
+				}
+				if m.add_enabled(self.video.is_some() && !oynuyor, egui::Button::new("Satırı oynat")).clicked() {
+					self.oynat_komutu = Some(OynatKomutu::Satir);
+					m.close();
 				}
 				if m.button(format!("{} Önceki kare", ikon::SKIP_PREV)).clicked() {
 					if let Some(v) = self.video.as_mut() {
@@ -9919,7 +9975,10 @@ impl eframe::App for GridApp {
 			} else if self.hotkeys.consume(ui, Action::ShiftTimes) {
 				self.shift_win = true;
 			} else if ui.ctx().memory(|memory| memory.focused().is_none()) {
-				if self.hotkeys.consume(ui, Action::Redo) {
+				if self.hotkeys.consume(ui, Action::PlayPause) {
+					let oynuyor = self.video.as_ref().is_some_and(|v| v.oynat);
+					self.oynat_komutu = Some(if oynuyor { OynatKomutu::Duraklat } else { OynatKomutu::Tam });
+				} else if self.hotkeys.consume(ui, Action::Redo) {
 					self.ileri_al();
 				} else if self.hotkeys.consume(ui, Action::Undo) {
 					self.geri_al();

@@ -1266,8 +1266,17 @@ int velnosub_abi_render_open(int h, int gen, int yuk, const char *yol_font,
 			return -1;
 		}
 		::ass_set_frame_size(r.ren, r.gen, r.yuk);
+#ifdef _WIN32
+		// Windows: sistemde kurulu yazı tipleri (DirectWrite/fontconfig) kullanılır;
+		// yol_font yalnızca bulunamayan aileler için yedek. Sağlayıcı yokken tüm
+		// aileler tek bir yedek yazı tipine düşüyor, altyazı yanlış görünüyordu.
+		::ass_set_fonts(r.ren, yol_font && *yol_font ? yol_font : nullptr,
+		                nullptr, ASS_FONTPROVIDER_AUTODETECT, nullptr, 1);
+#else
+		// Android ve CI/Linux: sistem yazı tipi sağlayıcısı yok; çıktı belirleyici kalsın.
 		::ass_set_fonts(r.ren, yol_font && *yol_font ? yol_font : nullptr,
 		                nullptr, ASS_FONTPROVIDER_NONE, nullptr, 1);
+#endif
 		return 0;
 	}
 	catch (agi::Exception const& e) { set_err(e.GetMessage()); }
@@ -1294,11 +1303,13 @@ static int kare_yaz(RCtx &r, ASS_Track *track, int ms, unsigned char *buf, int n
 	unsigned long glyphs = 0;
 	for (ASS_Image *img = imgs; img; img = img->next) {
 		if (!img->bitmap || img->w <= 0 || img->h <= 0) continue;
+		// libass: ASS_Image.color = 0xRRGGBBAA; AA = 0 tam opak, 255 tam saydam.
+		// (Önceden 0xAARRGGBB sanılıyordu: beyaz dolgu görünmez, yeşil kırmızı çıkıyordu.)
 		uint32_t color = img->color;
-		unsigned alfa = (color >> 24) & 0xFF;      // 0 opak, 255 saydam
-		unsigned kr = (color >> 16) & 0xFF;
-		unsigned kg = (color >> 8) & 0xFF;
-		unsigned kb = color & 0xFF;
+		unsigned kr = (color >> 24) & 0xFF;
+		unsigned kg = (color >> 16) & 0xFF;
+		unsigned kb = (color >> 8) & 0xFF;
+		unsigned alfa = color & 0xFF;
 		for (int yy = 0; yy < img->h; ++yy) {
 			int py = img->dst_y + yy;
 			if (py < 0 || py >= r.yuk) continue;

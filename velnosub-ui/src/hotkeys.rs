@@ -4,7 +4,7 @@ use std::path::Path;
 
 #[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) enum Action {
-	Palette, Save, SaveAs, Open, New, Find, ShiftTimes, Redo, Undo, SelectAll, Duplicate, Delete,
+	Palette, Save, SaveAs, Open, New, Find, ShiftTimes, Redo, Undo, SelectAll, Duplicate, Delete, PlayPause,
 }
 
 const SHIFT_COMMAND: Modifiers = Modifiers { shift: true, ..Modifiers::COMMAND };
@@ -21,6 +21,7 @@ pub(crate) const ACTIONS: &[(Action, &str, &str, &[(Modifiers, Key)])] = &[
 	(Action::SelectAll, "select-all", "Tüm satırları seç", &[(Modifiers::COMMAND, Key::A)]),
 	(Action::Duplicate, "duplicate", "Satırları çoğalt", &[(Modifiers::COMMAND, Key::D)]),
 	(Action::Delete, "delete", "Satırları sil", &[(Modifiers::NONE, Key::Delete)]),
+	(Action::PlayPause, "play-pause", "Oynat / Duraklat", &[(Modifiers::NONE, Key::Space)]),
 ];
 
 #[derive(Default)]
