@@ -117,6 +117,8 @@ extern "C" {
 	fn velnosub_abi_dialog_close(h: c_int);
 	fn velnosub_ui_save_document(h: c_int, out_path: *const c_char) -> c_int;
 	fn velnosub_abi_collect_fonts(h: c_int, entries: *mut std::ffi::c_void, report: ReportFont) -> c_int;
+	/// Sistem yazı tipi dizinini arka planda doldurur (toplayıcı ilk açılışta beklemesin).
+	fn velnosub_abi_fonts_prewarm() -> c_int;
 	fn velnosub_abi_attach_font(h: c_int, filename: *const c_char) -> c_int;
 	fn velnosub_abi_close(h: c_int);
 	fn velnosub_abi_last_error() -> *const c_char;
@@ -2252,6 +2254,11 @@ impl GridApp {
 				.map(|ok| unsafe { velnosub_abi_init(ok.as_ptr()) })
 				.unwrap_or(-1);
 			let _ = INIT_OK.set(ok_rc == 0);
+			if ok_rc == 0 {
+				// 1500+ yazı tipi olabilir: taramayı arayüzü bekletmeden arka planda yap.
+				let _ = std::thread::Builder::new().name("velnosub-fontlar".into())
+					.spawn(|| unsafe { velnosub_abi_fonts_prewarm() });
+			}
 		}
 		let settings = ayar_yukle();
 		let mut app = Self {

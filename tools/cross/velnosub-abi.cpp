@@ -93,6 +93,7 @@ extern "C" {
 // kalin ~%4 ilerletme yaklaşması)
 #include <ft2build.h>
 #include FT_FREETYPE_H
+#include FT_SYSTEM_H
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
@@ -2218,6 +2219,137 @@ int velnosub_abi_video_geom(int h, int *out_w, int *out_h, double *out_fps, int 
 	return -1;
 }
 
+// ---- Yazı tipi dizini ------------------------------------------------------
+// FreeType'in yol alan FT_New_Face'i Windows'ta dar (ANSI) yol okur; UTF-8 yollar
+// (ör. "Acıd Label.ttf") bulunamaz ve yazı tipi "yok" sayılırdı. Dosya Unicode
+// güvenli open_file ile açılıp FreeType'a akış olarak verilir.
+struct FtDosyaAkisi {
+	std::FILE *file = nullptr;
+	FT_StreamRec rec{};
+};
+
+static unsigned long ft_akis_oku(FT_Stream akis, unsigned long konum, unsigned char *tampon, unsigned long adet) {
+	auto *d = static_cast<FtDosyaAkisi *>(akis->descriptor.pointer);
+	if (!d->file || seek_file(d->file, static_cast<int64_t>(konum), SEEK_SET) != 0) return 0;
+	return adet ? static_cast<unsigned long>(std::fread(tampon, 1, adet, d->file)) : 0;
+}
+
+static void ft_akis_kapat(FT_Stream akis) {
+	auto *d = static_cast<FtDosyaAkisi *>(akis->descriptor.pointer);
+	if (d->file) {
+		std::fclose(d->file);
+		d->file = nullptr;
+	}
+}
+
+// Yüz açılamazsa sıfırdan farklı hata kodu döner. Başarıda dosya, yüz
+// kapatılınca (FT_Done_Face → ft_akis_kapat) ya da `ft_yuzu_kapat` ile kapanır.
+static FT_Error ft_dosyadan_ac(FT_Library ft, const char *yol, FT_Long index, FT_Face *yuz, FtDosyaAkisi &d) {
+	d.file = open_file(yol);
+	if (!d.file) return static_cast<FT_Error>(1);
+	if (seek_file(d.file, 0, SEEK_END) != 0) {
+		std::fclose(d.file);
+		d.file = nullptr;
+		return static_cast<FT_Error>(1);
+	}
+	d.rec = FT_StreamRec{};
+	d.rec.size = static_cast<unsigned long>(tell_file(d.file));
+	d.rec.descriptor.pointer = &d;
+	d.rec.read = ft_akis_oku;
+	d.rec.close = ft_akis_kapat;
+	FT_Open_Args args{};
+	args.flags = FT_OPEN_STREAM;
+	args.stream = &d.rec;
+	FT_Error hata = FT_Open_Face(ft, &args, index, yuz);
+	if (hata && d.file) {
+		std::fclose(d.file);
+		d.file = nullptr;
+	}
+	return hata;
+}
+
+// FT_Done_Face akışı kapatmazsa (sürüm farkı) dosya tutamacı sızmasın.
+static void ft_yuzu_kapat(FT_Face yuz, FtDosyaAkisi &d) {
+	if (yuz) FT_Done_Face(yuz);
+	if (d.file) {
+		std::fclose(d.file);
+		d.file = nullptr;
+	}
+}
+
+// Sistem yazı tipleri oturumda bir kez taranır: (küçük harf aile adı, kalın, italik) → yol.
+// Önceden her toplayıcı açılışında yüzlerce dosya arayüz iş parçacığında yeniden
+// taranıyordu (1500+ yazı tipinde pencere donardı).
+static std::mutex g_font_dizin_kilidi;
+static std::map<std::tuple<std::string, bool, bool>, std::string> g_font_dizini;
+static bool g_font_dizini_hazir = false;
+
+// Çağıran `g_font_dizin_kilidi`ni tutmalı.
+static void font_dizinini_hazirla(FT_Library ft) {
+	if (g_font_dizini_hazir) return;
+	auto yuz_ekle = [&](FT_Face yuz, std::string const &yol) {
+		if (!yuz->family_name) return;
+		bool kalin = yuz->style_flags & FT_STYLE_FLAG_BOLD;
+		bool italik = yuz->style_flags & FT_STYLE_FLAG_ITALIC;
+		auto kaydet = [&](const char *ad) {
+			if (!ad || !*ad) return;
+			g_font_dizini.emplace(std::make_tuple(boost::to_lower_copy(std::string(ad)), kalin, italik), yol);
+		};
+		kaydet(yuz->family_name);
+		kaydet(FT_Get_Postscript_Name(yuz));
+	};
+	auto dosya_tara = [&](std::filesystem::path const &yol) {
+		auto uzanti = boost::to_lower_copy(yol.extension().string());
+		if (uzanti != ".ttf" && uzanti != ".otf" && uzanti != ".ttc" && uzanti != ".otc") return;
+		const auto yol_u8 = yol.u8string();
+		for (FT_Long index = 0;; ++index) {
+			FT_Face yuz = nullptr;
+			FtDosyaAkisi akis;
+			if (ft_dosyadan_ac(ft, yol_u8.c_str(), index, &yuz, akis)) break;
+			yuz_ekle(yuz, yol_u8);
+			auto adet = yuz->num_faces;
+			ft_yuzu_kapat(yuz, akis);
+			if (index + 1 >= adet) break;
+		}
+	};
+	if (auto varsayilan = std::getenv("VELNOSUB_FONT")) dosya_tara(varsayilan);
+	std::vector<std::filesystem::path> koklar;
+#ifdef __ANDROID__
+	koklar = {"/system/fonts", "/product/fonts", "/system_ext/fonts"};
+#elif defined(_WIN32)
+	if (auto windir = _wgetenv(L"WINDIR")) koklar.emplace_back(std::filesystem::path(windir) / "Fonts");
+	// Windows 10+ kullanıcıya özel kurulumlar (sistem klasörüne girmez).
+	if (auto yerel = _wgetenv(L"LOCALAPPDATA"))
+		koklar.emplace_back(std::filesystem::path(yerel) / "Microsoft" / "Windows" / "Fonts");
+#else
+	koklar = {"/usr/share/fonts", "/usr/local/share/fonts"};
+	if (auto home = std::getenv("HOME")) koklar.emplace_back(std::filesystem::path(home) / ".local/share/fonts");
+#endif
+	for (auto const &kok : koklar) {
+		std::error_code hata;
+		std::filesystem::recursive_directory_iterator it(
+			kok, std::filesystem::directory_options::skip_permission_denied, hata), son;
+		for (; it != son && !hata; it.increment(hata)) {
+			if (it->is_regular_file(hata)) dosya_tara(it->path());
+			hata.clear();
+		}
+	}
+	g_font_dizini_hazir = true;
+}
+
+// Dizini arka planda önceden doldurur; toplayıcı ilk açılışta beklemesin.
+int velnosub_abi_fonts_prewarm() {
+	try {
+		FT_Library ft = nullptr;
+		if (FT_Init_FreeType(&ft)) return -1;
+		std::unique_ptr<std::remove_pointer_t<FT_Library>, decltype(&FT_Done_FreeType)> kutuphane(ft, &FT_Done_FreeType);
+		std::lock_guard<std::mutex> kilit(g_font_dizin_kilidi);
+		font_dizinini_hazirla(ft);
+		return 0;
+	}
+	catch (...) { return -1; }
+}
+
 using ReportFont = void (*)(void *, const char *, const char *, int, int, int);
 
 int velnosub_abi_collect_fonts(int h, void *data, ReportFont report) {
@@ -2292,37 +2424,12 @@ int velnosub_abi_collect_fonts(int h, void *data, ReportFont report) {
 			}
 		}
 
-		auto scan_file = [&](std::filesystem::path const &path) {
-			auto extension = boost::to_lower_copy(path.extension().string());
-			if (extension != ".ttf" && extension != ".otf" && extension != ".ttc" && extension != ".otc") return;
-			const auto filename = path.u8string();
-			for (FT_Long index = 0;; ++index) {
-				FT_Face face = nullptr;
-				if (FT_New_Face(ft, filename.c_str(), index, &face)) break;
-				add_face(face, filename, false);
-				auto count = face->num_faces;
-				FT_Done_Face(face);
-				if (index + 1 >= count) break;
-			}
-		};
-		if (auto default_font = std::getenv("VELNOSUB_FONT")) scan_file(default_font);
-		std::vector<std::filesystem::path> roots;
-#ifdef __ANDROID__
-		roots = {"/system/fonts", "/product/fonts", "/system_ext/fonts"};
-#elif defined(_WIN32)
-		if (auto home = _wgetenv(L"WINDIR")) roots.emplace_back(std::filesystem::path(home) / "Fonts");
-#else
-		roots = {"/usr/share/fonts", "/usr/local/share/fonts"};
-		if (auto home = std::getenv("HOME")) roots.emplace_back(std::filesystem::path(home) / ".local/share/fonts");
-#endif
-		for (auto const &path : roots) {
-			std::error_code error;
-			std::filesystem::recursive_directory_iterator it(
-				path, std::filesystem::directory_options::skip_permission_denied, error), end;
-			for (; it != end && !error; it.increment(error)) {
-				if (it->is_regular_file(error)) scan_file(it->path());
-				error.clear();
-			}
+		// Sistem yazı tipleri: oturum dizininden (ilk kullanımda taranır, sonra önbellekte).
+		{
+			std::lock_guard<std::mutex> kilit(g_font_dizin_kilidi);
+			font_dizinini_hazirla(ft);
+			for (auto const &[anahtar, yol] : g_font_dizini)
+				available.emplace(anahtar, Match{yol, false});
 		}
 
 		for (auto const &[family, bold, italic] : used) {
@@ -2352,8 +2459,9 @@ int velnosub_abi_attach_font(int h, const char *filename) {
 			return -1;
 		}
 		FT_Face face = nullptr;
-		auto error = FT_New_Face(library, filename, 0, &face);
-		if (face) FT_Done_Face(face);
+		FtDosyaAkisi akis;
+		auto error = ft_dosyadan_ac(library, filename, 0, &face, akis);
+		ft_yuzu_kapat(face, akis);
 		FT_Done_FreeType(library);
 		if (error) {
 			set_err("font dosyası okunamadı");
