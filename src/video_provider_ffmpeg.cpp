@@ -120,19 +120,99 @@ class FFmpegVideoProvider final : public VideoProvider {
 		seek_to(start == AV_NOPTS_VALUE ? 0 : start);
 	}
 
-	void index_frames(agi::ProgressSink *progress) {
-		int64_t pts;
-		// İlerleme: son çözümlü karenin sunum zamanı / akış süresi (ms).
-		// Süre bilinmiyorsa gösterge belirsiz (indeterminate) kalır.
+	/// Nominal kare hızı (akışın bildirdiği); sabit kare hızı denetimi için.
+	AVRational nominal_fps{0, 1};
+
+	/// İlerleme göstergesi için akış süresi (ms); bilinmiyorsa 0.
+	int64_t stream_duration_ms() const {
 		AVStream *st = fmt->streams[stream_idx];
-		const int64_t first_pts = st->start_time != AV_NOPTS_VALUE ? st->start_time : 0;
-		int64_t total_ms = 0;
 		if (st->duration != AV_NOPTS_VALUE && st->duration > 0)
-			total_ms = av_rescale_q(st->duration, st->time_base, {1, 1000});
-		else if (fmt->duration != AV_NOPTS_VALUE && fmt->duration > 0)
-			total_ms = av_rescale_q(fmt->duration, {1, AV_TIME_BASE}, {1, 1000});
-		if (progress && total_ms <= 0)
-			progress->SetIndeterminate();
+			return av_rescale_q(st->duration, st->time_base, {1, 1000});
+		if (fmt->duration != AV_NOPTS_VALUE && fmt->duration > 0)
+			return av_rescale_q(fmt->duration, {1, AV_TIME_BASE}, {1, 1000});
+		return 0;
+	}
+
+	/// Son işlenen karenin sunum zamanını akış süresine oranlayıp bildirir.
+	void report_progress(agi::ProgressSink *progress, int64_t total_ms, int64_t pts) const {
+		if (!progress || total_ms <= 0 || pts == AV_NOPTS_VALUE) return;
+		AVStream *st = fmt->streams[stream_idx];
+		const int64_t first = st->start_time != AV_NOPTS_VALUE ? st->start_time : 0;
+		int64_t done = av_rescale_q(pts - first, st->time_base, {1, 1000});
+		done = done < 0 ? 0 : (done > total_ms ? total_ms : done);
+		progress->SetProgress(done, total_ms);
+	}
+
+	/// Hızlı yol: kare dizinini yalnız paketleri okuyarak kurar, hiç kare
+	/// çözmez (zaman damgası ve anahtar kare bilgisi pakette zaten var; Aegisub'ın
+	/// FFMS2 dizinleyicisi de böyle çalışır). Yalnız bir paketin bir kareye
+	/// karşılık geldiği H.264 ve HEVC için açıktır. Sonuç güvenilir değilse
+	/// (PTS eksik/yinelenen, kare sayısı akışın bildirdiğiyle uyuşmuyor, çözücünün
+	/// ilk karesi dizinle eşleşmiyor) `false` döner ve çağıran tam çözümlü yola geçer.
+	bool index_by_packets(agi::ProgressSink *progress, int64_t total_ms) {
+		AVStream *st = fmt->streams[stream_idx];
+		const AVCodecID id = st->codecpar->codec_id;
+		if (id != AV_CODEC_ID_H264 && id != AV_CODEC_ID_HEVC) return false;
+
+		struct Entry { int64_t pts; bool key; };
+		std::vector<Entry> entries;
+		AVPacket *pkt = av_packet_alloc();
+		if (!pkt) return false;
+		bool ok = true;
+		try {
+			while (ok && av_read_frame(fmt, pkt) >= 0) {
+				if (pkt->stream_index == stream_idx && !(pkt->flags & AV_PKT_FLAG_DISCARD)) {
+					if (progress && progress->IsCancelled())
+						throw agi::UserCancelException("video dizinleme iptal edildi");
+					if (pkt->pts == AV_NOPTS_VALUE ||
+					    entries.size() >= static_cast<size_t>(std::numeric_limits<int>::max())) {
+						ok = false;
+					} else {
+						entries.push_back({pkt->pts, (pkt->flags & AV_PKT_FLAG_KEY) != 0});
+						if ((entries.size() & 255) == 0) report_progress(progress, total_ms, pkt->pts);
+					}
+				}
+				av_packet_unref(pkt);
+			}
+		} catch (...) {
+			av_packet_free(&pkt);
+			throw;
+		}
+		av_packet_free(&pkt);
+
+		if (!ok || entries.empty()) { rewind(); return false; }
+		std::stable_sort(entries.begin(), entries.end(),
+		                 [](Entry const &a, Entry const &b) { return a.pts < b.pts; });
+		for (size_t i = 1; i < entries.size(); ++i)
+			if (entries[i].pts == entries[i - 1].pts) { rewind(); return false; }
+		if (st->nb_frames > 0 && st->nb_frames != static_cast<int64_t>(entries.size())) {
+			rewind();
+			return false;
+		}
+		// Doğrulama: çözücünün ürettiği ilk kare dizindeki ilk kareyle aynı olmalı
+		// (örneğin HEVC'de çözücünün atladığı öncü RASL kareleri burada yakalanır).
+		rewind();
+		int64_t first_decoded = AV_NOPTS_VALUE;
+		if (!step_decode(first_decoded) || first_decoded != entries.front().pts) {
+			rewind();
+			return false;
+		}
+		rewind();
+
+		frame_pts.clear();
+		keyframes.clear();
+		frame_pts.reserve(entries.size());
+		for (size_t i = 0; i < entries.size(); ++i) {
+			if (entries[i].key) keyframes.push_back(static_cast<int>(i));
+			frame_pts.push_back(entries[i].pts);
+		}
+		exact_pts = true;
+		return true;
+	}
+
+	/// Yavaş ama her akışta çalışan yol: tüm kareleri çözerek dizin kurar.
+	void index_by_decode(agi::ProgressSink *progress, int64_t total_ms) {
+		int64_t pts;
 		while (step_decode(pts)) {
 			if (progress && progress->IsCancelled())
 				throw agi::UserCancelException("video dizinleme iptal edildi");
@@ -144,14 +224,33 @@ class FFmpegVideoProvider final : public VideoProvider {
 				exact_pts = false;
 			frame_pts.push_back(pts);
 			// Kare başına değil, her 32 karede bir bildir (gereksiz yük olmasın).
-			if (progress && total_ms > 0 && pts != AV_NOPTS_VALUE && (frame_pts.size() & 31) == 0) {
-				int64_t done = av_rescale_q(pts - first_pts, st->time_base, {1, 1000});
-				done = done < 0 ? 0 : (done > total_ms ? total_ms : done);
-				progress->SetProgress(done, total_ms);
-			}
+			if ((frame_pts.size() & 31) == 0) report_progress(progress, total_ms, pts);
 		}
+	}
+
+	/// Zaman damgaları nominal kare hızıyla (±1 ms) örtüşüyorsa sabit kare hızıdır.
+	/// Bu durumda ms'e yuvarlanmış damgalardan ortalama çıkarmak 24 fps'i 24.001,
+	/// 30 fps'i 29.997 gösterirdi; gerçek rasyonel oran korunur.
+	bool matches_nominal_fps(std::vector<int> const &times) const {
+		if (nominal_fps.num <= 0 || nominal_fps.den <= 0) return false;
+		for (size_t i = 0; i < times.size(); ++i) {
+			const int64_t expected = av_rescale_q(static_cast<int64_t>(i),
+				AVRational{nominal_fps.den, nominal_fps.num}, AVRational{1, 1000});
+			const int64_t diff = static_cast<int64_t>(times[i]) - expected;
+			if (diff < -1 || diff > 1) return false;
+		}
+		return true;
+	}
+
+	void index_frames(agi::ProgressSink *progress) {
+		const int64_t total_ms = stream_duration_ms();
+		if (progress && total_ms <= 0)
+			progress->SetIndeterminate();
+		if (!index_by_packets(progress, total_ms))
+			index_by_decode(progress, total_ms);
 		if (progress && total_ms > 0)
 			progress->SetProgress(total_ms, total_ms);
+
 		if (frame_pts.empty())
 			throw VideoOpenError("ffmpeg video provider: okunabilir video karesi yok");
 		if (exact_pts && frame_pts.size() > 1) {
@@ -166,7 +265,8 @@ class FFmpegVideoProvider final : public VideoProvider {
 				}
 				times.push_back(static_cast<int>(ms));
 			}
-			if (!times.empty()) fps = agi::vfr::Framerate(std::move(times));
+			if (!times.empty() && !matches_nominal_fps(times))
+				fps = agi::vfr::Framerate(std::move(times));
 		}
 		rewind();
 	}
@@ -225,6 +325,7 @@ private:
 		if (r_fps.num <= 0 || r_fps.den <= 0)
 			throw VideoOpenError("ffmpeg video provider: kare hızı çözümlenemedi");
 		fps = agi::vfr::Framerate(r_fps.num, r_fps.den);
+		nominal_fps = r_fps;
 
 		AVRational sar = st->sample_aspect_ratio;
 		dar = sar.num > 0 && sar.den > 0

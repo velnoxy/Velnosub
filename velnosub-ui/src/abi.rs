@@ -1508,7 +1508,10 @@ impl Tarayici {
 			SecimTur::DictionaryRules => &["aff"],
 			SecimTur::DictionaryWords => &["dic"],
 			SecimTur::Altyazi => &["ass", "ssa", "srt", "txt"],
-			SecimTur::Video => &["mkv", "mp4", "webm", "avi", "mov", "m4v", "ts"],
+			SecimTur::Video => &[
+				"mkv", "mp4", "webm", "avi", "mov", "m4v", "ts", "m2ts", "mts",
+				"mpg", "mpeg", "wmv", "flv", "ogv", "vob", "3gp",
+			],
 			SecimTur::Lua => &["lua", "moon"],
 			SecimTur::Font => &["ttf", "ttc", "otf"],
 			SecimTur::Ses => &["mp3", "m4a", "aac", "flac", "opus", "ogg", "wav", "mka", "wv"],
