@@ -47,7 +47,6 @@ mod ikon {
 	pub const ITALIC: &str = "\u{e23f}";
 	pub const UNDERLINE: &str = "\u{e249}";
 	pub const STRIKE: &str = "\u{e23d}";
-	pub const FULL: &str = "\u{e5d0}";
 	pub const LAYERS: &str = "\u{e53b}";
 	pub const TUNE: &str = "\u{e429}";
 	pub const ARROW_BACK: &str = "\u{e5c4}";
@@ -1935,6 +1934,16 @@ enum Duzen {
 	Mobil,
 	Masaustu,
 }
+
+/// Kullanıcının seçebileceği düzenler; Görünüm menüsü ve Ayarlar penceresi
+/// aynı listeyi kullanır, böylece ikisi birbirinden ayrışamaz.
+/// (`Secim` yalnızca elle açılan ilk seçim ekranıdır, listede yoktur.)
+const DUZENLER: [(Duzen, &str); 4] = [
+	(Duzen::Otomatik, "Otomatik (ekrana göre)"),
+	(Duzen::Mobil, "Mobil UI"),
+	(Duzen::Masaustu, "Masaüstü UI (Aegisub)"),
+	(Duzen::Fluent, "Fluent çalışma alanı"),
+];
 
 /// Mobil çalışma alanının dört kalıcı sekmesi.
 #[derive(PartialEq, Clone, Copy)]
@@ -8421,29 +8430,15 @@ impl GridApp {
 		ui.label(RichText::new("Arayüz düzeni").strong());
 		ui.add_space(4.0);
 		let gen = ui.available_width().min(360.0);
-		if ui.add(
-			egui::Button::new(RichText::new("Otomatik").size(18.0))
-				.min_size(egui::vec2(gen, 44.0))
-				.selected(self.duzen == Duzen::Otomatik),
-		).clicked() {
-			self.duzen_sec(Duzen::Otomatik);
-			return;
-		}
-		if ui.add(
-			egui::Button::new(RichText::new("Mobil UI").size(18.0))
-				.min_size(egui::vec2(gen, 44.0))
-				.selected(self.duzen == Duzen::Mobil),
-		).clicked() {
-			self.duzen_sec(Duzen::Mobil);
-			return;
-		}
-		if ui.add(
-			egui::Button::new(RichText::new("Masaüstü UI").size(18.0))
-				.min_size(egui::vec2(gen, 44.0))
-				.selected(self.duzen == Duzen::Masaustu),
-		).clicked() {
-			self.duzen_sec(Duzen::Masaustu);
-			return;
+		for (duzen, etiket) in DUZENLER {
+			if ui.add(
+				egui::Button::new(RichText::new(etiket).size(18.0))
+					.min_size(egui::vec2(gen, 44.0))
+					.selected(self.duzen == duzen),
+			).clicked() {
+				self.duzen_sec(duzen);
+				return;
+			}
 		}
 		ui.label(
 			RichText::new(match self.duzen {
@@ -9116,17 +9111,15 @@ impl GridApp {
 					m.close();
 				}
 			});
-			mb.menu_button("Görünüm", |m| {
-				if m.button(format!("{} Mobil görünüm", ikon::TEXT)).clicked() {
-					self.duzen_sec(Duzen::Mobil);
+				mb.menu_button("Görünüm", |m| {
+				// Ayarlar penceresiyle aynı dört seçenek (DUZENLER); geçerli olan işaretlidir.
+				for (duzen, etiket) in DUZENLER {
+					if m.selectable_label(self.duzen == duzen, etiket).clicked() {
+						self.duzen_sec(duzen);
+						m.close();
+					}
 				}
-				if m.button(format!("{} Masaüstü görünüm", ikon::FULL)).clicked() {
-					self.duzen_sec(Duzen::Masaustu);
-				}
-				if m.button("Fluent çalışma alanı").clicked() {
-					self.duzen_sec(Duzen::Fluent);
-					m.close();
-				}
+				m.separator();
 				m.horizontal(|m| {
 					if m.button("−").clicked() { self.zoom = (self.zoom - 0.1).max(0.6); }
 					if m.button(format!("{:.1}×", self.zoom)).clicked() { self.zoom = 1.0; }

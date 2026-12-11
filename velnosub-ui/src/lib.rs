@@ -37,15 +37,24 @@ pub fn calistir_env() {
 
 /// Açıkça yollu koşum: open altyazı yolu, save Kayıt hedefi.
 pub fn calistir(open: Option<String>, save: Option<String>) {
-	let (size, minimum) = if cfg!(windows) {
+	#[cfg_attr(not(windows), allow(unused_mut))]
+	let (mut size, minimum): ([f32; 2], [f32; 2]) = if cfg!(windows) {
 		([1280.0, 810.0], [720.0, 470.0])
 	} else {
 		([440.0, 320.0], [300.0, 240.0])
 	};
+	// İlk boyut ekranın çalışma alanına sığmalı: sabit boyut küçük/ölçekli ekranlarda
+	// alt kenarı (durum çubuğu) ekran dışına taşırıyordu.
+	#[cfg(windows)]
+	if let Some([gen, yuk]) = windows::calisma_alani() {
+		size[0] = size[0].min((gen - 24.0).max(minimum[0]));
+		size[1] = size[1].min((yuk - 72.0).max(minimum[1]));
+	}
 	let viewport = ViewportBuilder::default().with_inner_size(size)
 		.with_min_inner_size(minimum).with_title("Velnosub");
 	let options = eframe::NativeOptions {
 		viewport,
+		centered: true,
 		..Default::default()
 	};
 	kos(open, save, options);

@@ -8,6 +8,20 @@ use windows_sys::Win32::{
 	UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR},
 };
 
+/// Birincil ekranın çalışma alanı (görev çubuğu hariç), mantıksal noktalar.
+/// Pencerenin ilk boyutunu ekrana sığdırmak için kullanılır; alınamazsa `None`.
+pub(crate) fn calisma_alani() -> Option<[f32; 2]> {
+	use windows_sys::Win32::{Foundation::RECT, UI::HiDpi::GetDpiForSystem, UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETWORKAREA}};
+	let mut alan = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+	let tamam = unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, (&mut alan as *mut RECT).cast(), 0) };
+	if tamam == 0 {
+		return None;
+	}
+	// DPI'a duyarsız süreçte hem alan hem DPI sanallaşır; ikisi tutarlı kaldığından oran doğrudur.
+	let olcek = (unsafe { GetDpiForSystem() } as f32 / 96.0).max(1.0);
+	Some([(alan.right - alan.left) as f32 / olcek, (alan.bottom - alan.top) as f32 / olcek])
+}
+
 extern "C" {
 	fn velnosub_abi_set_environment(name: *const std::ffi::c_char, value: *const std::ffi::c_char) -> i32;
 }
