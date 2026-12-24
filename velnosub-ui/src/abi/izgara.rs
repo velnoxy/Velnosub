@@ -36,6 +36,7 @@ fn tik_tuslari(ui: &egui::Ui) -> egui::Modifiers {
 
 /// Sağ tık menüsünde üst menü adı görünmediğinden gereken yerde öne eklenir.
 fn sag_tik_etiketi(komut: &Komut) -> String {
+	if komut.kimlik == "edit/line/recombine" { return komut.etiket.to_owned(); }
 	match komut.menu.split_once('|') {
 		Some((_, ust @ ("Böl" | "Birleştir" | "Kesintisiz yap"))) => format!("{ust}: {}", komut.etiket),
 		_ => komut.etiket.to_owned(),

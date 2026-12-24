@@ -30,7 +30,7 @@ mod ikon {
 	pub const SAVE: &str = "\u{e161}";
 	pub const UNDO: &str = "\u{e166}";
 	pub const REDO: &str = "\u{e15a}";
-	pub const SEARCH: &str = "\u{e8b5}";
+	pub const SEARCH: &str = "\u{e8b6}";
 	pub const SETTINGS: &str = "\u{e8b8}";
 	pub const ADD: &str = "\u{e145}";
 	pub const DELETE: &str = "\u{e872}";

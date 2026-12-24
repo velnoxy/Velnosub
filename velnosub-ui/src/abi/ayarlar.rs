@@ -303,7 +303,10 @@ impl GridApp {
 					ui.separator();
 					self.tercih_sayfasi(ui, &terim, yuk - 60.0);
 				} else {
-					ui.horizontal_top(|ui| {
+					// Dikey ayraç kalan yüksekliğin tamamını kaplar; satır sınırlanmazsa
+					// alttaki düğmeler ekranın dışına itilir.
+					let boyut = egui::vec2(ui.available_width(), yuk);
+					ui.allocate_ui_with_layout(boyut, egui::Layout::left_to_right(egui::Align::Min), |ui| {
 						ui.vertical(|ui| {
 							ui.set_width(150.0);
 							sayfalar(ui);
