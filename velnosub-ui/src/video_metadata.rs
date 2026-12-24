@@ -4,7 +4,6 @@ fn rows(text: &str) -> (&str, impl Iterator<Item = &str>) {
     (header, lines.filter(|line| !line.is_empty() && !line.starts_with('#')))
 }
 
-#[cfg(any(target_os = "android", test))]
 pub(crate) fn export(values: &[i32], timecodes: bool) -> String {
     use std::fmt::Write;
 

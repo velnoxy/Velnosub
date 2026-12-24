@@ -107,3 +107,25 @@ pub(crate) fn file_dialog(
 	let error = unsafe { CommDlgExtendedError() };
 	if error == 0 { Ok(None) } else { Err(format!("Windows dosya seçicisi açılamadı ({error:#x})")) }
 }
+
+/// Klasör seçici. İptalde ya da dosya sistemi dışı bir seçimde `None`.
+pub(crate) fn folder_dialog(title: &str) -> Option<String> {
+	use windows_sys::Win32::{
+		System::Com::CoTaskMemFree,
+		UI::Shell::{SHBrowseForFolderW, SHGetPathFromIDListW, BIF_NEWDIALOGSTYLE, BIF_RETURNONLYFSDIRS, BROWSEINFOW},
+	};
+	let title: Vec<_> = title.encode_utf16().chain([0]).collect();
+	let info = BROWSEINFOW {
+		hwndOwner: unsafe { GetActiveWindow() },
+		lpszTitle: title.as_ptr(),
+		ulFlags: BIF_NEWDIALOGSTYLE | BIF_RETURNONLYFSDIRS,
+		..unsafe { std::mem::zeroed() }
+	};
+	let item = unsafe { SHBrowseForFolderW(&info) };
+	if item.is_null() { return None; }
+	let mut path = [0u16; 32_768];
+	let found = unsafe { SHGetPathFromIDListW(item, path.as_mut_ptr()) };
+	unsafe { CoTaskMemFree(item.cast()) };
+	let end = path.iter().position(|&unit| unit == 0)?;
+	if found == 0 { None } else { String::from_utf16(&path[..end]).ok() }
+}

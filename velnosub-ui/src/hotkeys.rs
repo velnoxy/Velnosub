@@ -5,6 +5,8 @@ use std::path::Path;
 #[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) enum Action {
 	Palette, Save, SaveAs, Open, New, Find, ShiftTimes, Redo, Undo, SelectAll, Duplicate, Delete, PlayPause,
+	/// `abi::komutlar` tablosundaki komut.
+	Komut(&'static str),
 }
 
 const SHIFT_COMMAND: Modifiers = Modifiers { shift: true, ..Modifiers::COMMAND };
@@ -19,14 +21,22 @@ pub(crate) const ACTIONS: &[(Action, &str, &str, &[(Modifiers, Key)])] = &[
 	(Action::Redo, "redo", "İleri al", &[(SHIFT_COMMAND, Key::Z), (Modifiers::COMMAND, Key::Y)]),
 	(Action::Undo, "undo", "Geri al", &[(Modifiers::COMMAND, Key::Z)]),
 	(Action::SelectAll, "select-all", "Tüm satırları seç", &[(Modifiers::COMMAND, Key::A)]),
-	(Action::Duplicate, "duplicate", "Satırları çoğalt", &[(Modifiers::COMMAND, Key::D)]),
-	(Action::Delete, "delete", "Satırları sil", &[(Modifiers::NONE, Key::Delete)]),
+	(Action::Duplicate, "duplicate", "Satırları çoğalt", &[(Modifiers::ALT, Key::D)]),
+	(Action::Delete, "delete", "Satırları sil", &[(Modifiers::NONE, Key::Delete), (Modifiers::COMMAND, Key::Delete)]),
 	(Action::PlayPause, "play-pause", "Oynat / Duraklat", &[(Modifiers::NONE, Key::Space)]),
 ];
 
+/// Yerleşik eylemler ve komut tablosu, tek liste hâlinde.
+pub(crate) fn tumu() -> impl Iterator<Item = (Action, &'static str, &'static str, &'static [(Modifiers, Key)])> {
+	ACTIONS.iter().copied().chain(crate::abi::komutlar::KOMUTLAR.iter()
+		.filter(|komut| komut.yerlesik.is_none())
+		.map(|komut| (Action::Komut(komut.kimlik), komut.kimlik, komut.etiket, komut.tuslar)))
+}
+
 #[derive(Default)]
 pub(crate) struct Hotkeys {
-	custom: BTreeMap<Action, KeyboardShortcut>,
+	/// `None`: kullanıcı kısayolu kaldırdı.
+	custom: BTreeMap<Action, Option<KeyboardShortcut>>,
 }
 
 pub(crate) fn normal_modifiers(modifiers: Modifiers) -> Modifiers {
@@ -44,7 +54,8 @@ impl Hotkeys {
 		if let Ok(content) = std::fs::read_to_string(path) {
 			for line in content.lines() {
 				let Some((id, value)) = line.split_once('=') else { continue };
-				let Some(&(action, _, _, _)) = ACTIONS.iter().find(|(_, name, _, _)| *name == id) else { continue };
+				let Some((action, _, _, _)) = tumu().find(|(_, name, _, _)| *name == id) else { continue };
+				if value == "-" { settings.custom.insert(action, None); continue; }
 				let Some((mods, key)) = value.split_once(':') else { continue };
 				let Some(key) = Key::from_name(key) else { continue };
 				let Ok(mods) = mods.parse::<u8>() else { continue };
@@ -64,8 +75,9 @@ impl Hotkeys {
 	pub fn save(&self, path: &Path) -> std::io::Result<()> {
 		use std::fmt::Write;
 		let mut content = String::new();
-		for (action, id, _, _) in ACTIONS {
-			if let Some(shortcut) = self.custom.get(action) {
+		for (action, id, _, _) in tumu() {
+			if let Some(None) = self.custom.get(&action) { writeln!(&mut content, "{id}=-").unwrap(); }
+			if let Some(Some(shortcut)) = self.custom.get(&action) {
 				let m = shortcut.modifiers;
 				let bits = u8::from(m.shift) + 2 * u8::from(m.alt) + 4 * u8::from(m.command);
 				writeln!(&mut content, "{id}={bits}:{}", shortcut.logical_key.name()).unwrap();
@@ -77,39 +89,44 @@ impl Hotkeys {
 	}
 
 	pub fn shortcuts(&self, action: Action) -> Vec<KeyboardShortcut> {
-		if let Some(&shortcut) = self.custom.get(&action) { return vec![shortcut]; }
-		ACTIONS.iter().find(|(candidate, ..)| *candidate == action).unwrap().3.iter()
+		if let Some(shortcut) = self.custom.get(&action) { return shortcut.iter().copied().collect(); }
+		tumu().find(|(candidate, ..)| *candidate == action).unwrap().3.iter()
 			.map(|&(modifiers, key)| KeyboardShortcut::new(modifiers, key)).collect()
 	}
 
-	pub fn consume(&self, ui: &eframe::egui::Ui, action: Action) -> bool {
+	/// Bu karede basılan ve `izin` verilen ilk kısayolu tüketir.
+	pub fn eslesen(&self, ui: &eframe::egui::Ui, izin: impl Fn(Action, Modifiers, Key) -> bool) -> Option<Action> {
 		ui.input_mut(|input| {
-			let index = input.events.iter().position(|event| match event {
-				eframe::egui::Event::Key { key, modifiers, pressed: true, repeat: false, .. } => {
-					let modifiers = normal_modifiers(*modifiers);
-					if let Some(shortcut) = self.custom.get(&action) {
-						shortcut.logical_key == *key && shortcut.modifiers == modifiers
-					} else {
-						ACTIONS.iter().find(|(candidate, ..)| *candidate == action).unwrap().3
-							.contains(&(modifiers, *key))
-					}
-				}
-				_ => false,
-			});
-			if let Some(index) = index { input.events.remove(index); }
-			index.is_some()
+			let (index, action) = input.events.iter().enumerate().find_map(|(index, event)| {
+				let eframe::egui::Event::Key { key, modifiers, pressed: true, .. } = event else { return None };
+				let modifiers = normal_modifiers(*modifiers);
+				tumu().find(|&(action, _, _, keys)| {
+					let uyar = match self.custom.get(&action) {
+						Some(custom) => custom.is_some_and(|shortcut| {
+							shortcut.logical_key == *key && shortcut.modifiers == modifiers
+						}),
+						None => keys.contains(&(modifiers, *key)),
+					};
+					uyar && izin(action, modifiers, *key)
+				}).map(|(action, ..)| (index, action))
+			})?;
+			let tekrar = matches!(input.events.remove(index), eframe::egui::Event::Key { repeat: true, .. });
+			// Tuş basılı tutulunca yalnız gezinme komutları yinelenir.
+			(!tekrar || matches!(action, Action::Komut(id) if crate::abi::komutlar::tekrarlanir(id))).then_some(action)
 		})
 	}
 
 	pub fn set(&mut self, action: Action, shortcut: KeyboardShortcut) -> Result<(), &'static str> {
-		for &(other, _, label, _) in ACTIONS {
+		for (other, _, label, _) in tumu() {
 			if other != action && self.shortcuts(other).contains(&shortcut) {
 				return Err(label);
 			}
 		}
-		self.custom.insert(action, shortcut);
+		self.custom.insert(action, Some(shortcut));
 		Ok(())
 	}
+
+	pub fn kaldir(&mut self, action: Action) { self.custom.insert(action, None); }
 
 	pub fn reset(&mut self) { self.custom.clear(); }
 }
@@ -132,5 +149,18 @@ mod tests {
 		restored.reset();
 		assert_eq!(restored.shortcuts(Action::Open), [KeyboardShortcut::new(Modifiers::COMMAND, Key::O)]);
 		std::fs::remove_file(path).unwrap();
+	}
+
+	#[test]
+	fn varsayilan_kisayollar_ve_kimlikler_cakismaz() {
+		let mut kimlikler = std::collections::BTreeSet::new();
+		let mut tuslar = std::collections::BTreeMap::new();
+		for (_, id, _, keys) in tumu() {
+			assert!(kimlikler.insert(id), "yinelenen kimlik: {id}");
+			for (mods, key) in keys {
+				let anahtar = (mods.shift, mods.alt, mods.command, key.name());
+				if let Some(onceki) = tuslar.insert(anahtar, id) { panic!("{onceki} ve {id} aynı tuşta"); }
+			}
+		}
 	}
 }

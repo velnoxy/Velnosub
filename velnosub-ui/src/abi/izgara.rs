@@ -1,0 +1,258 @@
+//! Altyazı satır listesi: Aegisub seçim kuralları, gruplar, etiket gizleme,
+//! CPS sütunu ve ayarlardaki renkler.
+
+use super::komutlar::{Komut, KOMUTLAR};
+use super::*;
+use crate::islemler;
+
+/// Sağ tık menüsündeki komutlar; `None` ayraçtır.
+const SAG_TIK: &[Option<&str>] = &[
+	Some("subtitle/insert/before"), Some("subtitle/insert/after"),
+	Some("subtitle/insert/before/videotime"), Some("subtitle/insert/after/videotime"), None,
+	Some("edit/line/duplicate"), Some("edit/line/split/before"), Some("edit/line/split/after"),
+	Some("edit/line/split/by_karaoke"), None,
+	Some("grid/swap"), Some("edit/line/join/concatenate"), Some("edit/line/join/keep_first"), Some("edit/line/join/as_karaoke"), None,
+	Some("time/continuous/start"), Some("time/continuous/end"), Some("edit/line/recombine"), None,
+	Some("grid/fold/create"), Some("grid/fold/toggle"), Some("grid/fold/clear"), None,
+	Some("audio/save/clip"), None,
+	Some("edit/line/cut"), Some("edit/line/copy"), Some("edit/line/paste"), Some("edit/line/paste/over"), None,
+	Some("edit/line/comment"), Some("edit/line/delete"),
+];
+
+const SUTUNLAR: [(&str, f32); 12] = [
+	("#", 50.0), ("Katman", 56.0), ("Başlangıç", 87.0), ("Bitiş", 87.0), ("CPS", 40.0),
+	("Stil", 94.0), ("Oyuncu", 84.0), ("Efekt", 80.0), ("Sol", 40.0),
+	("Sağ", 40.0), ("Dikey", 48.0), ("Metin", 220.0),
+];
+
+fn komut_bul(kimlik: &str) -> Option<&'static Komut> { KOMUTLAR.iter().find(|komut| komut.kimlik == kimlik) }
+
+/// Satırın hücrelerini çizer; `renkler` hücre başına yazı rengidir.
+fn hucreler(ui: &egui::Ui, alan: egui::Rect, metinler: [&str; 12], renkler: [Color32; 12]) {
+	let font = egui::TextStyle::Body.resolve(ui.style());
+	let mut sol = alan.left();
+	for (sira, ((_, genislik), metin)) in SUTUNLAR.into_iter().zip(metinler).enumerate() {
+		let genislik = if sira + 1 == SUTUNLAR.len() { alan.right() - sol } else { genislik };
+		let hucre = egui::Rect::from_min_size(egui::pos2(sol, alan.top()), egui::vec2(genislik, alan.height()));
+		ui.painter().with_clip_rect(ui.clip_rect().intersect(hucre.shrink2(egui::vec2(3.0, 0.0))))
+			.text(egui::pos2(sol + 5.0, alan.center().y), egui::Align2::LEFT_CENTER, metin, font.clone(), renkler[sira]);
+		sol += genislik;
+	}
+}
+
+impl GridApp {
+	pub(super) fn grid_icerik(&mut self, ui: &mut egui::Ui, mobil: bool) {
+		let coklu = self.multi_select || self.ek.coklu_kip;
+		ui.horizontal_wrapped(|ui| {
+			let height = if mobil { 44.0 } else { 24.0 };
+			if ui.add(egui::Button::selectable(coklu, "Çoklu seç").min_size(egui::vec2(0.0, height)))
+				.on_hover_text("Ctrl ve Shift ile de birden çok satır seçilir").clicked() {
+				if coklu {
+					self.ek.coklu_kip = false;
+					self.clear_grid_selection();
+				} else {
+					self.ek.coklu_kip = true;
+					self.multi_select = true;
+					self.marked_rows.extend(self.secili);
+				}
+			}
+			if coklu {
+				if ui.button("Tümünü seç").clicked() {
+					self.multi_select = true;
+					self.marked_rows = (0..self.rows.len()).collect();
+				}
+				ui.label(format!("{} seçili", self.selected_rows().len()));
+				ui.add_enabled_ui(!self.selected_rows().is_empty(), |ui| {
+					if ui.button("Çoğalt").clicked() { self.satir_ekle_tetik(true); }
+					if ui.button("Sil").clicked() { self.satir_sil_tetik(); }
+					if ui.button("Yorum").clicked() { self.toggle_selected_comments(); }
+				});
+			}
+		});
+		if !mobil {
+			self.classic_grid(ui);
+			return;
+		}
+		let mut edits = Vec::new();
+		let mut tiklanan = None;
+		let row_height = ui.text_style_height(&egui::TextStyle::Body) * 3.2;
+		ScrollArea::vertical().auto_shrink(false).show_rows(ui, row_height, self.ek.gorunur.len(), |ui, visible| {
+			for sira in visible {
+				let Some(&i) = self.ek.gorunur.get(sira) else { break };
+				if coklu {
+					let row = &self.rows[i];
+					let secili = self.marked_rows.contains(&i) || (!self.multi_select && self.secili == Some(i));
+					if ui.add(egui::Button::selectable(secili, format!("{}  {}", i + 1, row.text))
+						.min_size(egui::vec2(0.0, 44.0))).clicked() {
+						tiklanan = Some(i);
+					}
+					continue;
+				}
+				let row = &mut self.rows[i];
+				ui.label(format!("{} → {}", row.bas, row.son));
+				let response = ui.add(TextEdit::singleline(&mut row.text).desired_width(f32::INFINITY));
+				if response.clicked() || response.gained_focus() { self.secili = Some(i); }
+				if response.changed() { edits.push(Yazi::Metin(i)); }
+			}
+		});
+		if let Some(i) = tiklanan { self.satir_tikla(i, egui::Modifiers::NONE); }
+		self.yazlari_uygula(edits);
+	}
+
+	/// Tıklama kuralları: yalın tık tek seçim, Ctrl ekle/çıkar, Shift aralık.
+	fn satir_tikla(&mut self, i: usize, tuslar: egui::Modifiers) {
+		if tuslar.shift {
+			let capa = self.ek.capa.or(self.secili).filter(|&capa| capa < self.rows.len()).unwrap_or(i);
+			let (bas, son) = (capa.min(i), capa.max(i));
+			if !tuslar.command { self.marked_rows.clear(); }
+			self.marked_rows.extend(self.ek.gorunur.iter().copied().filter(|&satir| bas <= satir && satir <= son));
+			self.multi_select = true;
+			self.secili = Some(i);
+			self.ek.capa = Some(capa);
+			return;
+		}
+		if tuslar.command || self.ek.coklu_kip {
+			if !self.multi_select {
+				self.multi_select = true;
+				self.marked_rows.clear();
+				self.marked_rows.extend(self.secili);
+			}
+			if self.marked_rows.insert(i) {
+				self.secili = Some(i);
+			} else {
+				self.marked_rows.remove(&i);
+				if self.secili == Some(i) { self.secili = self.marked_rows.first().copied(); }
+			}
+		} else {
+			self.clear_grid_selection();
+			self.secili = Some(i);
+		}
+		self.ek.capa = Some(i);
+	}
+
+	fn classic_grid(&mut self, ui: &mut egui::Ui) {
+		let row_height = if cfg!(target_os = "android") { 31.0 } else { 24.0 };
+		let min_width: f32 = SUTUNLAR.iter().map(|sutun| sutun.1).sum();
+		let width = ui.available_width().max(min_width);
+		let gorsel = ui.visuals().clone();
+		let renk = |ad: &str, tema: Color32| ayarlar::renk(ad).unwrap_or(tema);
+		let normal = renk("Colour/Subtitle Grid/Standard", gorsel.text_color());
+		let secili_yazi = renk("Colour/Subtitle Grid/Selection", gorsel.selection.stroke.color);
+		let cakisma = renk("Colour/Subtitle Grid/Collision", gorsel.error_fg_color);
+		let zemin = renk("Colour/Subtitle Grid/Background/Background", gorsel.extreme_bg_color);
+		let secili_zemin = renk("Colour/Subtitle Grid/Background/Selection", gorsel.selection.bg_fill);
+		let secili_yorum = renk("Colour/Subtitle Grid/Background/Selected Comment", secili_zemin);
+		let karede = renk("Colour/Subtitle Grid/Background/Inframe", gorsel.selection.bg_fill.gamma_multiply(0.35));
+		let yorum_zemin = ayarlar::renk("Colour/Subtitle Grid/Background/Comment");
+		let acik_kat = ayarlar::renk("Colour/Subtitle Grid/Background/Open Fold");
+		let kapali_kat = ayarlar::renk("Colour/Subtitle Grid/Background/Closed Fold");
+		let baslik = renk("Colour/Subtitle Grid/Header", gorsel.widgets.noninteractive.bg_fill);
+		let etiket_kipi = ayarlar::sayi("Subtitle/Grid/Hide Overrides");
+		let simge = ayarlar::metin("Subtitle/Grid/Hide Overrides Char");
+		let video_ms = self.video.as_ref().filter(|_| ayarlar::acik("Subtitle/Grid/Highlight Subtitles in Frame"))
+			.map(|video| i64::from(video.kare_zamani(video.frame)));
+		let zaman = |row: &Row| (ass_ms(&row.bas).unwrap_or(0), ass_ms(&row.son).unwrap_or(0));
+		let aktif_zaman = self.secili.and_then(|i| self.rows.get(i)).map(zaman);
+		let mut tiklanan = None;
+		let mut cift = false;
+		let mut kat_tik = false;
+		let mut komut: Option<&'static Komut> = None;
+		ScrollArea::horizontal().id_salt("classic-grid-columns").auto_shrink(false).show(ui, |ui| {
+			ui.set_min_width(width);
+			let (header, _) = ui.allocate_exact_size(egui::vec2(width, 24.0), egui::Sense::hover());
+			ui.painter().rect_filled(header, 0, baslik);
+			hucreler(ui, header, SUTUNLAR.map(|sutun| sutun.0), [gorsel.text_color(); 12]);
+			if self.rows.is_empty() {
+				ui.label("Altyazı satırı yok");
+				return;
+			}
+			let adim = row_height + ui.spacing().item_spacing.y;
+			ScrollArea::vertical().id_salt("classic-grid-rows").auto_shrink(false).show_rows(
+				ui, row_height, self.ek.gorunur.len(), |ui, visible| {
+				let ilk = visible.start;
+				let ust = ui.cursor().top() - ilk as f32 * adim;
+				for sira in visible {
+					let Some(&i) = self.ek.gorunur.get(sira) else { break };
+					let (rect, response) = ui.allocate_exact_size(egui::vec2(width, row_height), egui::Sense::click());
+					let row = &self.rows[i];
+					let selected = if self.multi_select { self.marked_rows.contains(&i) } else { self.secili == Some(i) };
+					let kat = self.ek.katlar.iter().find(|kat| kat.bas == i);
+					if response.clicked() {
+						tiklanan = Some((i, ui.input(|girdi| girdi.modifiers)));
+						cift = response.double_clicked();
+						kat_tik = kat.is_some() && response.interact_pointer_pos().is_some_and(|yer| yer.x < rect.left() + 18.0);
+					} else if response.secondary_clicked() && !selected {
+						tiklanan = Some((i, egui::Modifiers::NONE));
+					}
+					let (bas, son) = zaman(row);
+					let fill = if selected {
+						if row.yorum { secili_yorum } else { secili_zemin }
+					} else if let Some(renk) = kat.and_then(|kat| if kat.kapali { kapali_kat } else { acik_kat }) {
+						renk
+					} else if let Some(renk) = yorum_zemin.filter(|_| row.yorum) {
+						renk
+					} else if !row.yorum && video_ms.is_some_and(|ms| bas <= ms && ms < son) {
+						karede
+					} else if response.hovered() || sira % 2 != 0 {
+						gorsel.faint_bg_color
+					} else {
+						zemin
+					};
+					ui.painter().rect_filled(rect, 0, zemin);
+					ui.painter().rect_filled(rect, 0, fill);
+					if self.secili == Some(i) {
+						// Çoklu seçimde etkin satır çerçeveyle ayrılır.
+						ui.painter().rect_stroke(rect, 0, egui::Stroke::new(1.0, secili_yazi), egui::StrokeKind::Inside);
+					}
+					let cakisiyor = self.secili != Some(i) && !row.yorum
+						&& aktif_zaman.is_some_and(|(aktif_bas, aktif_son)| bas < aktif_son && aktif_bas < son);
+					let yazi = if selected { secili_yazi } else if row.yorum { gorsel.weak_text_color() }
+						else if cakisiyor { cakisma } else { normal };
+					let cps = Self::karakter_ozeti(&row.text, son - bas).1;
+					let mut renkler = [yazi; 12];
+					if !row.yorum && !selected { if let Some(renk) = Self::cps_rengi(ui, cps) { renkler[4] = renk; } }
+					let number = match kat {
+						Some(kat) => format!("{} {}", if kat.kapali { "▶" } else { "▼" }, i + 1),
+						None => (i + 1).to_string(),
+					};
+					let cps = if row.yorum || son <= bas { String::new() } else { format!("{cps:.0}") };
+					let layer = row.katman.to_string();
+					let [left, right, vertical] = row.kenarlar.map(|kenar| if kenar == 0 { String::new() } else { kenar.to_string() });
+					let metin = islemler::etiket_gizle(&row.text, etiket_kipi, &simge);
+					hucreler(ui, rect, [
+						&number, &layer, &row.bas, &row.son, &cps, &row.stil, &row.oyuncu, &row.etki,
+						&left, &right, &vertical, &metin,
+					], renkler);
+					response.context_menu(|ui| for oge in SAG_TIK {
+						let Some(oge) = oge.map(komut_bul) else { ui.separator(); continue };
+						let Some(oge) = oge else { continue };
+						if ui.add_enabled(self.kosul_uygun(oge.kosul), egui::Button::new(oge.etiket)
+							.shortcut_text(self.kisayol_metni(ui.ctx(), oge))).clicked() {
+							komut = Some(oge);
+							ui.close();
+						}
+					});
+				}
+				if std::mem::take(&mut self.ek.gridi_kaydir) {
+					if let Some(sira) = self.secili.and_then(|i| self.ek.gorunur.binary_search(&i).ok()) {
+						let yer = egui::Rect::from_min_size(
+							egui::pos2(ui.clip_rect().center().x, ust + sira as f32 * adim), egui::vec2(1.0, row_height));
+						if !ui.clip_rect().y_range().contains(yer.top()) || !ui.clip_rect().y_range().contains(yer.bottom()) {
+							ui.scroll_to_rect(yer, None);
+						}
+					}
+				}
+			});
+		});
+		if let Some((i, tuslar)) = tiklanan {
+			ui.ctx().memory_mut(|bellek| if let Some(odak) = bellek.focused() { bellek.surrender_focus(odak); });
+			self.satir_tikla(i, tuslar);
+			if kat_tik { self.kat_ayarla(false, None); }
+			else if cift { self.satir_ucuna_git(ui.ctx(), true); }
+		}
+		if let Some(komut) = komut {
+			let ctx = ui.ctx().clone();
+			self.komut_calistir(komut, &ctx);
+		}
+	}
+}

@@ -11,6 +11,7 @@
 // Rust tarafı (P4.1): velnosub-ui/abi-smoke crate'i bu yüzeyi çağırır.
 
 #include "ass_dialogue.h"
+#include "core/compat/ui_abi.h"
 #include "ass_file.h"
 #include "ass_attachment.h"
 #include "ass_info.h"
@@ -94,6 +95,7 @@ extern "C" {
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include FT_SYSTEM_H
+#include FT_SFNT_NAMES_H
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
@@ -132,6 +134,7 @@ struct Ctx {
 };
 
 bool g_ready = false;
+bool g_kullanici_ayari = false;
 int g_next = 1;
 std::map<int, std::unique_ptr<Ctx>> g_ctx;
 thread_local std::string g_last_error;
@@ -355,9 +358,35 @@ int velnosub_abi_init(const char *config_json_path) {
 			        std::string(config_json_path ? config_json_path : "default_config.json"));
 			return -1;
 		}
+		// Kullanıcı ayarları (config.json) Aegisub ile aynı anahtarları kullanır.
+		agi::fs::path ayar_klasoru;
+#ifdef _WIN32
+		if (auto klasor = _wgetenv(L"VELNOSUB_USER_DIR")) ayar_klasoru = klasor;
+#else
+		if (auto klasor = std::getenv("VELNOSUB_USER_DIR")) ayar_klasoru = klasor;
+#endif
+		g_kullanici_ayari = !ayar_klasoru.empty();
 		config::opt = new agi::Options(
-			"", {cfg_text.data(), cfg_text.size()}, agi::Options::FLUSH_SKIP);
+			g_kullanici_ayari ? ayar_klasoru / "config.json" : agi::fs::path(),
+			{cfg_text.data(), cfg_text.size()}, agi::Options::FLUSH_SKIP);
 		config::path = new agi::Path;
+		// Kare tabanlı biçimler (MicroDVD, Encore, TranStation) FPS sorar. Yanıt
+		// verilmezse çekirdek hiçbir şey yazmadan başarılı döner; videonun hızı,
+		// yoksa 23.976 seçilir.
+		agi::compat::set_single_choice_handler([](std::string const&, std::string const& baslik,
+		                                          std::vector<std::string> const& secenekler) {
+			if (baslik != "FPS") return -1;
+			for (size_t i = 0; i < secenekler.size(); ++i)
+				if (secenekler[i].rfind("From video", 0) == 0 || secenekler[i].rfind("23.976", 0) == 0)
+					return static_cast<int>(i);
+			return -1;
+		});
+		if (g_kullanici_ayari) {
+			// Bozuk ya da okunamayan kullanıcı dosyası açılışı engellemesin.
+			try { config::opt->ConfigUser(); }
+			catch (agi::Exception const&) {}
+			if (ayar_klasoru.is_absolute()) config::path->SetToken("?user", ayar_klasoru);
+		}
 #ifdef __ANDROID__
 		auto user_dir = agi::fs::path(config_json_path ? config_json_path : "").parent_path();
 		if (user_dir.is_absolute())
@@ -397,7 +426,7 @@ int velnosub_abi_new_document() {
 	if (!g_ready) { set_err("init çağrılmadı"); return -1; }
 	try {
 		auto doc = std::make_unique<Ctx>();
-		doc->file.LoadDefault();
+		doc->file.LoadDefault(true, OPT_GET("Subtitle Format/ASS/Default Style Catalog")->GetString());
 		int handle = ++g_next;
 		g_ctx.emplace(handle, std::move(doc));
 		return handle;
@@ -2281,23 +2310,79 @@ static void ft_yuzu_kapat(FT_Face yuz, FtDosyaAkisi &d) {
 // Önceden her toplayıcı açılışında yüzlerce dosya arayüz iş parçacığında yeniden
 // taranıyordu (1500+ yazı tipinde pencere donardı).
 static std::mutex g_font_dizin_kilidi;
-static std::map<std::tuple<std::string, bool, bool>, std::string> g_font_dizini;
+using FontAnahtari = std::tuple<std::string, bool, bool>;
+struct FontYeri {
+	std::string yol;
+	FT_Long index = 0;
+	bool gomulu = false;
+	std::shared_ptr<std::vector<char>> veri; // yalnız gömülü yazı tipleri
+};
+static std::map<FontAnahtari, FontYeri> g_font_dizini;
 static bool g_font_dizini_hazir = false;
+
+static std::string utf16be_utf8(const FT_Byte *veri, unsigned uzunluk) {
+	std::string cikti;
+	for (unsigned i = 0; i + 1 < uzunluk; i += 2) {
+		uint32_t kod = (veri[i] << 8) | veri[i + 1];
+		if (kod >= 0xD800 && kod < 0xDC00 && i + 3 < uzunluk) {
+			uint32_t alt = (veri[i + 2] << 8) | veri[i + 3];
+			if (alt >= 0xDC00 && alt < 0xE000) {
+				kod = 0x10000 + ((kod - 0xD800) << 10) + (alt - 0xDC00);
+				i += 2;
+			}
+		}
+		if (!kod) continue;
+		if (kod < 0x80) cikti += static_cast<char>(kod);
+		else if (kod < 0x800) {
+			cikti += static_cast<char>(0xC0 | (kod >> 6));
+			cikti += static_cast<char>(0x80 | (kod & 0x3F));
+		}
+		else if (kod < 0x10000) {
+			cikti += static_cast<char>(0xE0 | (kod >> 12));
+			cikti += static_cast<char>(0x80 | ((kod >> 6) & 0x3F));
+			cikti += static_cast<char>(0x80 | (kod & 0x3F));
+		}
+		else {
+			cikti += static_cast<char>(0xF0 | (kod >> 18));
+			cikti += static_cast<char>(0x80 | ((kod >> 12) & 0x3F));
+			cikti += static_cast<char>(0x80 | ((kod >> 6) & 0x3F));
+			cikti += static_cast<char>(0x80 | (kod & 0x3F));
+		}
+	}
+	return cikti;
+}
+
+// Yüzü bütün adlarıyla dizine ekler. `family_name` ASCII dışı harfleri '?'
+// yaptığından asıl adlar `name` tablosundan okunur. Tam ad ve PostScript adı
+// tek bir yüzü gösterir; bu yüzden kalın/italik isteği ne olursa olsun eşleşir.
+static void yuz_adlarini_ekle(FT_Face yuz, FontYeri const& yer, std::map<FontAnahtari, FontYeri> &dizin) {
+	bool kalin = yuz->style_flags & FT_STYLE_FLAG_BOLD;
+	bool italik = yuz->style_flags & FT_STYLE_FLAG_ITALIC;
+	auto aile = [&](std::string const& ad) {
+		if (!ad.empty()) dizin.emplace(FontAnahtari{boost::to_lower_copy(ad), kalin, italik}, yer);
+	};
+	auto tam_ad = [&](std::string const& ad) {
+		if (ad.empty()) return;
+		auto kucuk = boost::to_lower_copy(ad);
+		for (int i = 0; i < 4; ++i) dizin.emplace(FontAnahtari{kucuk, i & 1, i & 2}, yer);
+	};
+	std::vector<std::string> tam_adlar;
+	if (yuz->family_name) aile(yuz->family_name);
+	for (FT_UInt i = 0, adet = FT_Get_Sfnt_Name_Count(yuz); i < adet; ++i) {
+		FT_SfntName ad;
+		if (FT_Get_Sfnt_Name(yuz, i, &ad)) continue;
+		if ((ad.platform_id != 3 && ad.platform_id != 0) || (ad.name_id != 1 && ad.name_id != 4)) continue;
+		auto metin = utf16be_utf8(ad.string, ad.string_len);
+		if (ad.name_id == 1) aile(metin);
+		else tam_adlar.push_back(std::move(metin));
+	}
+	for (auto const& ad : tam_adlar) tam_ad(ad);
+	if (auto ps = FT_Get_Postscript_Name(yuz)) tam_ad(ps);
+}
 
 // Çağıran `g_font_dizin_kilidi`ni tutmalı.
 static void font_dizinini_hazirla(FT_Library ft) {
 	if (g_font_dizini_hazir) return;
-	auto yuz_ekle = [&](FT_Face yuz, std::string const &yol) {
-		if (!yuz->family_name) return;
-		bool kalin = yuz->style_flags & FT_STYLE_FLAG_BOLD;
-		bool italik = yuz->style_flags & FT_STYLE_FLAG_ITALIC;
-		auto kaydet = [&](const char *ad) {
-			if (!ad || !*ad) return;
-			g_font_dizini.emplace(std::make_tuple(boost::to_lower_copy(std::string(ad)), kalin, italik), yol);
-		};
-		kaydet(yuz->family_name);
-		kaydet(FT_Get_Postscript_Name(yuz));
-	};
 	auto dosya_tara = [&](std::filesystem::path const &yol) {
 		auto uzanti = boost::to_lower_copy(yol.extension().string());
 		if (uzanti != ".ttf" && uzanti != ".otf" && uzanti != ".ttc" && uzanti != ".otc") return;
@@ -2306,7 +2391,7 @@ static void font_dizinini_hazirla(FT_Library ft) {
 			FT_Face yuz = nullptr;
 			FtDosyaAkisi akis;
 			if (ft_dosyadan_ac(ft, yol_u8.c_str(), index, &yuz, akis)) break;
-			yuz_ekle(yuz, yol_u8);
+			yuz_adlarini_ekle(yuz, FontYeri{yol_u8, index, false, nullptr}, g_font_dizini);
 			auto adet = yuz->num_faces;
 			ft_yuzu_kapat(yuz, akis);
 			if (index + 1 >= adet) break;
@@ -2350,14 +2435,19 @@ int velnosub_abi_fonts_prewarm() {
 	catch (...) { return -1; }
 }
 
-using ReportFont = void (*)(void *, const char *, const char *, int, int, int);
+static unsigned long ft_utf8_oku(const unsigned char *z, int &at);
+
+// Durum: 0 yok, 1 sistemde, 2 dosyaya gömülü, 3 aile var ama istenen
+// kalın/italik kesim yok (oynatıcı kesimi yapay üretir). Son alan, yazı
+// tipinde bulunmayan karakterlerdir.
+using ReportFont = void (*)(void *, const char *, const char *, int, int, int, const char *);
 
 int velnosub_abi_collect_fonts(int h, void *data, ReportFont report) {
 	try {
 		auto const &file = g_ctx.at(h)->file;
 		using Font = std::tuple<std::string, bool, bool>;
 		std::map<std::string, Font> styles;
-		std::set<Font> used;
+		std::map<Font, std::set<unsigned long>> used;
 		for (auto const &style : file.Styles)
 			styles.emplace(style.name, Font{style.font, style.bold, style.italic});
 
@@ -2369,7 +2459,19 @@ int velnosub_abi_collect_fonts(int h, void *data, ReportFont report) {
 			for (auto const &block : line.ParseTags()) {
 				switch (block->GetType()) {
 					case AssBlockType::PLAIN:
-						if (!block->GetText().empty()) used.insert(current);
+						if (!block->GetText().empty()) {
+							auto &harfler = used[current];
+							auto metin = block->GetText();
+							auto z = reinterpret_cast<const unsigned char *>(metin.c_str());
+							for (int at = 0; at < static_cast<int>(metin.size());) {
+								if (z[at] == '\\' && (z[at + 1] == 'N' || z[at + 1] == 'n' || z[at + 1] == 'h')) {
+									at += 2;
+									continue;
+								}
+								auto kod = ft_utf8_oku(z, at);
+								if (kod > 32 && kod != 0xA0 && kod != 0xFEFF) harfler.insert(kod);
+							}
+						}
 						break;
 					case AssBlockType::OVERRIDE:
 						for (auto const &tag : static_cast<AssDialogueBlockOverride&>(*block).Tags) {
@@ -2392,32 +2494,19 @@ int velnosub_abi_collect_fonts(int h, void *data, ReportFont report) {
 		if (FT_Init_FreeType(&ft)) throw std::runtime_error("FreeType açılamadı");
 		std::unique_ptr<std::remove_pointer_t<FT_Library>, decltype(&FT_Done_FreeType)> library(ft, &FT_Done_FreeType);
 
-		struct Match {
-			std::string path;
-			bool attached;
-		};
-		std::map<Font, Match> available;
-		auto add_face = [&](FT_Face face, std::string const &path, bool attached) {
-			if (!face->family_name) return;
-			bool bold = face->style_flags & FT_STYLE_FLAG_BOLD;
-			bool italic = face->style_flags & FT_STYLE_FLAG_ITALIC;
-			auto record = [&](const char *name) {
-				if (!name || !*name) return;
-				available.emplace(Font{boost::to_lower_copy(std::string(name)), bold, italic}, Match{path, attached});
-			};
-			record(face->family_name);
-			record(FT_Get_Postscript_Name(face));
-		};
+		std::map<Font, FontYeri> available;
 		for (auto const &attachment : file.Attachments) {
 			if (attachment.Group() != AssEntryGroup::FONT) continue;
 			auto const &raw = attachment.GetEntryData();
 			auto header = raw.find('\n');
 			if (header == std::string::npos) continue;
-			auto bytes = agi::ass::UUDecode(raw.data() + header + 1, raw.data() + raw.size());
+			auto veri = std::make_shared<std::vector<char>>(
+				agi::ass::UUDecode(raw.data() + header + 1, raw.data() + raw.size()));
+			auto const &bytes = *veri;
 			for (FT_Long index = 0; !bytes.empty(); ++index) {
 				FT_Face face = nullptr;
 				if (FT_New_Memory_Face(ft, reinterpret_cast<const FT_Byte *>(bytes.data()), bytes.size(), index, &face)) break;
-				add_face(face, attachment.GetFileName(), true);
+				yuz_adlarini_ekle(face, FontYeri{attachment.GetFileName(), index, true, veri}, available);
 				auto count = face->num_faces;
 				FT_Done_Face(face);
 				if (index + 1 >= count) break;
@@ -2429,15 +2518,50 @@ int velnosub_abi_collect_fonts(int h, void *data, ReportFont report) {
 			std::lock_guard<std::mutex> kilit(g_font_dizin_kilidi);
 			font_dizinini_hazirla(ft);
 			for (auto const &[anahtar, yol] : g_font_dizini)
-				available.emplace(anahtar, Match{yol, false});
+				available.emplace(anahtar, yol);
 		}
 
-		for (auto const &[family, bold, italic] : used) {
+		for (auto const &[istek, harfler] : used) {
+			auto const &[family, bold, italic] = istek;
 			auto name = family;
 			if (!name.empty() && name.front() == '@') name.erase(0, 1);
-			auto match = available.find(Font{boost::to_lower_copy(name), bold, italic});
-			int status = match == available.end() ? 0 : (match->second.attached ? 2 : 1);
-			report(data, family.c_str(), status ? match->second.path.c_str() : "", bold, italic, status);
+			name = boost::to_lower_copy(name);
+			auto match = available.find(Font{name, bold, italic});
+			int status = match == available.end() ? 0 : (match->second.gomulu ? 2 : 1);
+			if (!status) {
+				// Aynı ailenin en yakın kesimi: önce italik, sonra kalın farkı göz ardı edilir.
+				for (auto const &aday : {Font{name, bold, false}, Font{name, false, italic},
+				                         Font{name, false, false}, Font{name, true, italic},
+				                         Font{name, true, false}, Font{name, true, true}}) {
+					match = available.find(aday);
+					if (match != available.end()) { status = 3; break; }
+				}
+			}
+			std::string eksik;
+			if (status) {
+				auto const &yer = match->second;
+				FT_Face yuz = nullptr;
+				FtDosyaAkisi akis;
+				auto hata = yer.gomulu
+					? FT_New_Memory_Face(ft, reinterpret_cast<const FT_Byte *>(yer.veri->data()), yer.veri->size(), yer.index, &yuz)
+					: ft_dosyadan_ac(ft, yer.yol.c_str(), yer.index, &yuz, akis);
+				if (!hata && yuz->charmap && yuz->charmap->encoding == FT_ENCODING_UNICODE) {
+					for (auto kod : harfler) {
+						if (FT_Get_Char_Index(yuz, kod)) continue;
+						FT_Byte ikili[4] = {static_cast<FT_Byte>(kod >> 8), static_cast<FT_Byte>(kod)};
+						unsigned uzunluk = 2;
+						if (kod >= 0x10000) {
+							auto yuksek = 0xD800 + ((kod - 0x10000) >> 10), alcak = 0xDC00 + ((kod - 0x10000) & 0x3FF);
+							ikili[0] = yuksek >> 8; ikili[1] = yuksek & 0xFF;
+							ikili[2] = alcak >> 8; ikili[3] = alcak & 0xFF;
+							uzunluk = 4;
+						}
+						eksik += utf16be_utf8(ikili, uzunluk);
+					}
+				}
+				if (!hata) ft_yuzu_kapat(yuz, akis);
+			}
+			report(data, family.c_str(), status ? match->second.yol.c_str() : "", bold, italic, status, eksik.c_str());
 		}
 		return 0;
 	}
@@ -3599,6 +3723,445 @@ int velnosub_abi_text_extents(const char *yol_font, double boyut,
 	FT_Done_Face(face);
 	FT_Done_FreeType(ft);
 	return 0;
+}
+
+
+// ---- Aegisub paritesi: ayar deposu, betik bilgisi, ekler, sıralama, katlama ----
+
+using MetinAl = void (*)(void *, const char *);
+
+// Liste ayarları satır sonuyla birleştirilir; mantıksal değerler 0/1 yazılır.
+extern "C++" {
+template<typename T, typename Yaz>
+static std::string liste_metni(std::vector<T> const& liste, Yaz&& yaz) {
+	std::string cikti;
+	bool ilk = true;
+	for (auto const& oge : liste) {
+		if (!ilk) cikti += '\n';
+		ilk = false;
+		cikti += yaz(oge);
+	}
+	return cikti;
+}
+} // extern "C++"
+
+static std::string sayi_metni(double deger) {
+	std::string metin;
+	char tampon[64];
+	std::snprintf(tampon, sizeof tampon, "%.10g", deger);
+	metin = tampon;
+	std::replace(metin.begin(), metin.end(), ',', '.');
+	return metin;
+}
+
+static std::string ayar_metni(agi::OptionValue const& ayar, bool varsayilan) {
+	auto metin = [](std::string const& s) { return s; };
+	auto tam = [](int64_t n) { return std::to_string(n); };
+	auto mantik = [](bool b) { return std::string(b ? "1" : "0"); };
+	auto renk = [](agi::Color const& c) { return c.GetHexFormatted(); };
+	switch (ayar.GetType()) {
+		case agi::OptionType::String: return varsayilan ? ayar.GetDefaultString() : ayar.GetString();
+		case agi::OptionType::Int: return tam(varsayilan ? ayar.GetDefaultInt() : ayar.GetInt());
+		case agi::OptionType::Double: return sayi_metni(varsayilan ? ayar.GetDefaultDouble() : ayar.GetDouble());
+		case agi::OptionType::Color: return renk(varsayilan ? ayar.GetDefaultColor() : ayar.GetColor());
+		case agi::OptionType::Bool: return mantik(varsayilan ? ayar.GetDefaultBool() : ayar.GetBool());
+		case agi::OptionType::ListString: return liste_metni(varsayilan ? ayar.GetDefaultListString() : ayar.GetListString(), metin);
+		case agi::OptionType::ListInt: return liste_metni(varsayilan ? ayar.GetDefaultListInt() : ayar.GetListInt(), tam);
+		case agi::OptionType::ListDouble: return liste_metni(varsayilan ? ayar.GetDefaultListDouble() : ayar.GetListDouble(), sayi_metni);
+		case agi::OptionType::ListColor: return liste_metni(varsayilan ? ayar.GetDefaultListColor() : ayar.GetListColor(), renk);
+		case agi::OptionType::ListBool: return liste_metni(varsayilan ? ayar.GetDefaultListBool() : ayar.GetListBool(), mantik);
+	}
+	return {};
+}
+
+// Dönüş: ayarın türü (agi::OptionType) ya da bilinmeyen ad için -1.
+int velnosub_abi_option_get(const char *name, int varsayilan, void *data, MetinAl al) {
+	if (!g_ready || !name) { set_err("init çağrılmadı"); return -1; }
+	try {
+		auto const& ayar = *config::opt->Get(name);
+		al(data, ayar_metni(ayar, varsayilan != 0).c_str());
+		return static_cast<int>(ayar.GetType());
+	}
+	catch (agi::Exception const& e) { set_err(e.GetMessage()); }
+	catch (std::exception const& e) { set_err(e.what()); }
+	return -1;
+}
+
+int velnosub_abi_option_set(const char *name, const char *value) {
+	if (!g_ready || !name || !value) { set_err("init çağrılmadı"); return -1; }
+	try {
+		auto &ayar = *config::opt->Get(name);
+		std::string const metin(value);
+		auto satirlar = [&] {
+			std::vector<std::string> parcalar;
+			size_t bas = 0;
+			while (!metin.empty()) {
+				auto son = metin.find('\n', bas);
+				parcalar.push_back(metin.substr(bas, son == std::string::npos ? son : son - bas));
+				if (son == std::string::npos) break;
+				bas = son + 1;
+			}
+			return parcalar;
+		};
+		switch (ayar.GetType()) {
+			case agi::OptionType::String: ayar.SetString(metin); break;
+			case agi::OptionType::Int: ayar.SetInt(std::stoll(metin)); break;
+			case agi::OptionType::Double: ayar.SetDouble(std::stod(metin)); break;
+			case agi::OptionType::Color: ayar.SetColor(agi::Color(metin)); break;
+			case agi::OptionType::Bool: ayar.SetBool(metin == "1"); break;
+			case agi::OptionType::ListString: ayar.SetListString(satirlar()); break;
+			case agi::OptionType::ListInt: {
+				std::vector<int64_t> liste;
+				for (auto const& s : satirlar()) liste.push_back(std::stoll(s));
+				ayar.SetListInt(std::move(liste));
+				break;
+			}
+			case agi::OptionType::ListBool: {
+				std::vector<bool> liste;
+				for (auto const& s : satirlar()) liste.push_back(s == "1");
+				ayar.SetListBool(std::move(liste));
+				break;
+			}
+			default: set_err("bu ayar türü yazılamıyor"); return -1;
+		}
+		return 0;
+	}
+	catch (agi::Exception const& e) { set_err(e.GetMessage()); }
+	catch (std::exception const& e) { set_err(e.what()); }
+	return -1;
+}
+
+int velnosub_abi_options_flush() {
+	if (!g_ready) { set_err("init çağrılmadı"); return -1; }
+	if (!g_kullanici_ayari) return 0; // kullanıcı klasörü yok: yalnız oturumluk
+	try {
+		config::opt->Flush();
+		return 0;
+	}
+	catch (agi::Exception const& e) { set_err(e.GetMessage()); }
+	catch (std::exception const& e) { set_err(e.what()); }
+	return -1;
+}
+
+int velnosub_abi_info_get(int h, const char *key, void *data, MetinAl al) {
+	try {
+		al(data, g_ctx.at(h)->file.GetScriptInfo(key).c_str());
+		return 0;
+	}
+	catch (std::exception const& e) { set_err(e.what()); }
+	return -1;
+}
+
+int velnosub_abi_info_set(int h, const char *key, const char *value) {
+	try {
+		auto &file = g_ctx.at(h)->file;
+		file.SetScriptInfo(key, value);
+		file.Commit("properties", AssFile::COMMIT_SCRIPTINFO);
+		return 0;
+	}
+	catch (std::exception const& e) { set_err(e.what()); }
+	return -1;
+}
+
+static std::string ProjectProperties::*proje_metni(std::string const& ad) {
+	if (ad == "video") return &ProjectProperties::video_file;
+	if (ad == "audio") return &ProjectProperties::audio_file;
+	if (ad == "timecodes") return &ProjectProperties::timecodes_file;
+	if (ad == "keyframes") return &ProjectProperties::keyframes_file;
+	if (ad == "scripts") return &ProjectProperties::automation_scripts;
+	if (ad == "encoding") return &ProjectProperties::export_encoding;
+	return nullptr;
+}
+
+static int ProjectProperties::*proje_sayisi(std::string const& ad) {
+	if (ad == "active_row") return &ProjectProperties::active_row;
+	if (ad == "video_position") return &ProjectProperties::video_position;
+	if (ad == "ar_mode") return &ProjectProperties::ar_mode;
+	return nullptr;
+}
+
+int velnosub_abi_project_get(int h, const char *key, void *data, MetinAl al) {
+	try {
+		auto const &proje = g_ctx.at(h)->file.Properties;
+		if (auto alan = proje_metni(key)) al(data, (proje.*alan).c_str());
+		else if (auto sayi = proje_sayisi(key)) al(data, std::to_string(proje.*sayi).c_str());
+		else if (std::string(key) == "video_zoom") al(data, sayi_metni(proje.video_zoom).c_str());
+		else if (std::string(key) == "ar_value") al(data, sayi_metni(proje.ar_value).c_str());
+		else { set_err("bilinmeyen proje alanı"); return -1; }
+		return 0;
+	}
+	catch (std::exception const& e) { set_err(e.what()); }
+	return -1;
+}
+
+int velnosub_abi_project_set(int h, const char *key, const char *value) {
+	try {
+		auto &proje = g_ctx.at(h)->file.Properties;
+		if (auto alan = proje_metni(key)) proje.*alan = value;
+		else if (auto sayi = proje_sayisi(key)) proje.*sayi = std::stoi(value);
+		else if (std::string(key) == "video_zoom") proje.video_zoom = std::stod(value);
+		else if (std::string(key) == "ar_value") proje.ar_value = std::stod(value);
+		else { set_err("bilinmeyen proje alanı"); return -1; }
+		return 0;
+	}
+	catch (std::exception const& e) { set_err(e.what()); }
+	return -1;
+}
+
+// `sira[i]`: yeni i. konuma gelecek eski sıra. Tam bir permütasyon olmalı.
+extern "C++" {
+template<typename Liste>
+static bool listeyi_sirala(Liste &liste, const int *sira, int adet) {
+	using Oge = typename Liste::value_type;
+	std::vector<Oge *> ogeler;
+	for (auto &oge : liste) ogeler.push_back(&oge);
+	if (!sira || adet < 0 || static_cast<size_t>(adet) != ogeler.size()) return false;
+	std::vector<bool> goruldu(ogeler.size());
+	for (int i = 0; i < adet; ++i) {
+		if (sira[i] < 0 || sira[i] >= adet || goruldu[sira[i]]) return false;
+		goruldu[sira[i]] = true;
+	}
+	liste.clear(); // intrusive: öğeler silinmez, yalnız bağları çözülür
+	for (int i = 0; i < adet; ++i) liste.push_back(*ogeler[sira[i]]);
+	return true;
+}
+} // extern "C++"
+
+int velnosub_abi_events_reorder(int h, const int *sira, int adet) {
+	try {
+		auto &file = g_ctx.at(h)->file;
+		if (!listeyi_sirala(file.Events, sira, adet)) { set_err("satır sırası geçersiz"); return -1; }
+		file.Commit("reorder", AssFile::COMMIT_ORDER);
+		return 0;
+	}
+	catch (std::exception const& e) { set_err(e.what()); }
+	return -1;
+}
+
+int velnosub_abi_styles_reorder(int h, const int *sira, int adet) {
+	try {
+		auto &file = g_ctx.at(h)->file;
+		if (!listeyi_sirala(file.Styles, sira, adet)) { set_err("stil sırası geçersiz"); return -1; }
+		file.Commit("style move", AssFile::COMMIT_STYLES);
+		return 0;
+	}
+	catch (std::exception const& e) { set_err(e.what()); }
+	return -1;
+}
+
+// Başka bir altyazı dosyasındaki stilleri al; aynı adlılar güncellenir.
+int velnosub_abi_styles_import_script(int h, const char *path) {
+	try {
+		auto &file = g_ctx.at(h)->file;
+		auto const yol = utf8_path(path);
+		AssFile kaynak;
+		auto okuyucu = SubtitleFormat::GetReader(yol, "utf-8");
+		if (!okuyucu) { set_err("okuyucu bulunamadı"); return -1; }
+		okuyucu->ReadFile(&kaynak, yol, agi::vfr::Framerate(), "utf-8");
+		int adet = 0;
+		for (auto const& stil : kaynak.Styles) {
+			if (auto mevcut = file.GetStyle(stil.name)) *mevcut = stil;
+			else file.Styles.push_back(*new AssStyle(stil));
+			++adet;
+		}
+		file.Commit("style import", AssFile::COMMIT_STYLES);
+		return adet;
+	}
+	catch (agi::Exception const& e) { set_err(e.GetMessage()); }
+	catch (std::exception const& e) { set_err(e.what()); }
+	return -1;
+}
+
+using EkAl = void (*)(void *, const char *, int64_t, int);
+
+int velnosub_abi_attachments(int h, void *data, EkAl al) {
+	try {
+		for (auto const& ek : g_ctx.at(h)->file.Attachments)
+			// UU kodlaması 3 baytı 4 karaktere yazar; satır sonları kaba payda kalır.
+			al(data, ek.GetFileName().c_str(), static_cast<int64_t>(ek.GetSize()) * 3 / 4,
+			   ek.Group() == AssEntryGroup::FONT);
+		return 0;
+	}
+	catch (std::exception const& e) { set_err(e.what()); }
+	return -1;
+}
+
+int velnosub_abi_attachment_delete(int h, int idx) {
+	try {
+		auto &file = g_ctx.at(h)->file;
+		if (idx < 0 || static_cast<size_t>(idx) >= file.Attachments.size()) { set_err("ek bulunamadı"); return -1; }
+		file.Attachments.erase(file.Attachments.begin() + idx);
+		file.Commit("attachment", AssFile::COMMIT_ATTACHMENT);
+		return 0;
+	}
+	catch (std::exception const& e) { set_err(e.what()); }
+	return -1;
+}
+
+int velnosub_abi_attachment_extract(int h, int idx, const char *path) {
+	try {
+		g_ctx.at(h)->file.Attachments.at(idx).Extract(utf8_path(path));
+		return 0;
+	}
+	catch (agi::Exception const& e) { set_err(e.GetMessage()); }
+	catch (std::exception const& e) { set_err(e.what()); }
+	return -1;
+}
+
+int velnosub_abi_attach_file(int h, const char *path) {
+	try {
+		auto &file = g_ctx.at(h)->file;
+		file.InsertAttachment(utf8_path(path));
+		file.Commit("attachment", AssFile::COMMIT_ATTACHMENT);
+		return 0;
+	}
+	catch (agi::Exception const& e) { set_err(e.GetMessage()); }
+	catch (std::exception const& e) { set_err(e.what()); }
+	return -1;
+}
+
+// `fps <= 0`: kare hızı gerektirmeyen biçimler için varsayılan.
+int velnosub_abi_save_as(int h, const char *path, const char *encoding, double fps) {
+	try {
+		auto const yol = utf8_path(path);
+		auto yazici = SubtitleFormat::GetWriter(yol);
+		if (!yazici) { set_err("yazıcı bulunamadı: " + std::string(path)); return -1; }
+		yazici->WriteFile(&g_ctx.at(h)->file, yol,
+		                  fps > 0 ? agi::vfr::Framerate(fps) : agi::vfr::Framerate(), encoding);
+		return 0;
+	}
+	catch (agi::Exception const& e) { set_err(e.GetMessage()); }
+	catch (std::exception const& e) { set_err(e.what()); }
+	return -1;
+}
+
+using KatAl = void (*)(void *, int, int, int, int);
+
+// Aegisub'ın katlama kaydı: "taraf;kapalı;kimlik" (0 = başlangıç, 1 = bitiş).
+int velnosub_abi_folds(int h, void *data, KatAl al) {
+	try {
+		auto const &file = g_ctx.at(h)->file;
+		int satir = 0;
+		for (auto const& olay : file.Events) {
+			for (auto const& kayit : file.GetExtradata(olay.ExtradataIds.get())) {
+				int taraf, kapali, kimlik;
+				if (kayit.key == "_aegi_folddata" &&
+				    std::sscanf(kayit.value.c_str(), "%d;%d;%d", &taraf, &kapali, &kimlik) == 3)
+					al(data, satir, taraf, kapali, kimlik);
+			}
+			++satir;
+		}
+		return 0;
+	}
+	catch (std::exception const& e) { set_err(e.what()); }
+	return -1;
+}
+
+int velnosub_abi_fold_set(int h, int satir, const char *deger) {
+	try {
+		auto &file = g_ctx.at(h)->file;
+		if (satir < 0 || satir >= static_cast<int>(file.Events.size())) { set_err("satır bulunamadı"); return -1; }
+		auto &olay = *std::next(file.Events.begin(), satir);
+		if (deger && *deger) file.SetExtradataValue(olay, "_aegi_folddata", deger);
+		else file.DeleteExtradataValue(olay, "_aegi_folddata");
+		return 0;
+	}
+	catch (std::exception const& e) { set_err(e.what()); }
+	return -1;
+}
+
+// Seçili ses aralığını PCM WAV olarak yaz.
+int velnosub_abi_audio_clip(int h, int64_t bas, int64_t adet, const char *path) {
+	std::shared_ptr<AudioWave> ses;
+	{
+		std::lock_guard<std::mutex> lock(g_audio_mutex);
+		auto bulunan = g_audio.find(h);
+		if (bulunan == g_audio.end()) { set_err("tanımsız ses tutamacı"); return -1; }
+		ses = bulunan->second;
+	}
+	int64_t const kare = ses->ch * 2LL;
+	if (bas < 0 || adet <= 0 || bas > ses->toplam_ornek - adet || adet > (0xFFFFFFFFLL - 36) / kare) {
+		set_err("ses aralığı geçersiz");
+		return -1;
+	}
+	std::unique_ptr<std::FILE, int (*)(std::FILE *)> giris(open_file(ses->yol.c_str()), &std::fclose);
+	std::unique_ptr<std::FILE, int (*)(std::FILE *)> cikis(open_file(path, true), &std::fclose);
+	if (!giris || !cikis || seek_file(giris.get(), bas * kare, SEEK_SET) != 0) {
+		set_err("ses klibi dosyası açılamadı");
+		return -1;
+	}
+	unsigned char baslik[44] = {'R','I','F','F',0,0,0,0,'W','A','V','E','f','m','t',' ',16,0,0,0,1,0};
+	auto yaz32 = [&](int konum, uint32_t n) { for (int i = 0; i < 4; ++i) baslik[konum + i] = (n >> (8 * i)) & 0xFF; };
+	auto yaz16 = [&](int konum, uint32_t n) { for (int i = 0; i < 2; ++i) baslik[konum + i] = (n >> (8 * i)) & 0xFF; };
+	yaz32(4, static_cast<uint32_t>(36 + adet * kare));
+	yaz16(22, ses->ch);
+	yaz32(24, ses->rate);
+	yaz32(28, static_cast<uint32_t>(ses->rate * kare));
+	yaz16(32, static_cast<uint32_t>(kare));
+	yaz16(34, 16);
+	std::memcpy(baslik + 36, "data", 4);
+	yaz32(40, static_cast<uint32_t>(adet * kare));
+	bool tamam = std::fwrite(baslik, 1, sizeof baslik, cikis.get()) == sizeof baslik;
+	std::vector<char> tampon(1 << 16);
+	for (int64_t kalan = adet * kare; tamam && kalan > 0;) {
+		auto n = static_cast<size_t>(std::min<int64_t>(kalan, tampon.size()));
+		tamam = std::fread(tampon.data(), 1, n, giris.get()) == n &&
+		        std::fwrite(tampon.data(), 1, n, cikis.get()) == n;
+		kalan -= n;
+	}
+	if (std::fclose(cikis.release()) != 0) tamam = false;
+	if (!tamam) {
+		delete_file(path);
+		set_err("ses klibi yazılamadı");
+		return -1;
+	}
+	return 0;
+}
+
+// Medya kapsayıcısına gömülü yazı tiplerini `klasor` altına çıkarır. Dosya
+// adları güvenilmezdir: yalnız son bileşen ve bilinen uzantılar kabul edilir.
+int velnosub_abi_media_fonts(const char *path, const char *klasor, void *data, MetinAl al) {
+	if (!g_ready || !path || !klasor) { set_err("medya yolu boş"); return -1; }
+	AVFormatContext *fmt = nullptr;
+	if (avformat_open_input(&fmt, path, nullptr, nullptr) < 0) {
+		set_err("medya açılamadı: " + std::string(path));
+		return -1;
+	}
+	int adet = 0;
+	try {
+		for (unsigned i = 0; i < fmt->nb_streams; ++i) {
+			auto const *akis = fmt->streams[i];
+			auto const *par = akis->codecpar;
+			if (par->codec_type != AVMEDIA_TYPE_ATTACHMENT || !par->extradata || par->extradata_size <= 0) continue;
+			auto const *ad = av_dict_get(akis->metadata, "filename", nullptr, 0);
+			if (!ad || !ad->value) continue;
+			std::string isim(ad->value);
+			auto kesme = isim.find_last_of("/\\:");
+			if (kesme != std::string::npos) isim.erase(0, kesme + 1);
+			for (auto &c : isim)
+				if (static_cast<unsigned char>(c) < 32 || std::strchr("<>\"|?*", c)) c = '_';
+			auto nokta = isim.rfind('.');
+			if (nokta == std::string::npos || nokta == 0) continue;
+			auto uzanti = boost::to_lower_copy(isim.substr(nokta));
+			if (uzanti != ".ttf" && uzanti != ".otf" && uzanti != ".ttc" && uzanti != ".otc") continue;
+			auto hedef = (std::filesystem::u8path(klasor) / std::filesystem::u8path(isim)).u8string();
+			auto dosya = open_file(hedef.c_str(), true);
+			if (!dosya) throw std::runtime_error("yazı tipi yazılamadı: " + hedef);
+			auto n = static_cast<size_t>(par->extradata_size);
+			bool tamam = std::fwrite(par->extradata, 1, n, dosya) == n;
+			tamam = std::fclose(dosya) == 0 && tamam;
+			if (!tamam) throw std::runtime_error("yazı tipi yazılamadı: " + hedef);
+			al(data, hedef.c_str());
+			++adet;
+		}
+	}
+	catch (std::exception const& e) {
+		avformat_close_input(&fmt);
+		set_err(e.what());
+		return -1;
+	}
+	avformat_close_input(&fmt);
+	return adet;
 }
 
 } // extern "C"
