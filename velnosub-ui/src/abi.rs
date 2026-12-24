@@ -2167,9 +2167,12 @@ fn apply_material_colors(style: &mut egui::Style, (theme, accent, surface, high_
 	visuals.window_fill = surface;
 	visuals.selection.bg_fill = accent;
 	visuals.selection.stroke.color = foreground;
-	visuals.widgets.active.bg_fill = accent;
-	visuals.widgets.active.weak_bg_fill = accent;
-	visuals.widgets.active.fg_stroke.color = foreground;
+	// egui `strong()` metnini `active` renginden alır; vurgu üstü renk verilirse
+	// başlıklar koyu zeminde siyah kalırdı.
+	visuals.widgets.active.bg_fill = surface.lerp_to_gamma(accent, 0.35);
+	visuals.widgets.active.weak_bg_fill = visuals.widgets.active.bg_fill;
+	visuals.widgets.active.fg_stroke.color = if dark { Color32::WHITE } else { Color32::BLACK };
+	if dark { visuals.error_fg_color = Color32::from_rgb(255, 120, 120); }
 	if high_contrast {
 		let contrast = if dark { Color32::WHITE } else { Color32::BLACK };
 		visuals.weak_text_color = Some(contrast);
@@ -2532,7 +2535,7 @@ impl GridApp {
 		if self.misspelling.as_ref().is_some_and(|word| word.revision != self.current_revision) {
 			self.misspelling = None;
 		}
-		egui::Window::new("Yazım denetimi").open(&mut open).show(ctx, |ui| {
+		pencereler::pencere(ctx, "Yazım denetimi", &mut open).show(ctx, |ui| {
 			ui.horizontal_wrapped(|ui| {
 				if ui.button(".aff aç…").clicked() { self.tarayici_ac(SecimTur::DictionaryRules); }
 				if ui.button(".dic aç…").clicked() { self.tarayici_ac(SecimTur::DictionaryWords); }
@@ -2675,7 +2678,7 @@ impl GridApp {
 		let Some(mut query) = self.command_query.take() else { return };
 		let mut open = true;
 		let genislik = (ctx.content_rect().width() - 36.0).clamp(240.0, 520.0);
-		let selected = egui::Window::new("Komut paleti").open(&mut open).default_width(genislik).show(ctx, |ui| {
+		let selected = pencereler::pencere(ctx, "Komut paleti", &mut open).default_width(genislik).show(ctx, |ui| {
 			ui.add(TextEdit::singleline(&mut query).hint_text("Komut ara").desired_width(f32::INFINITY)).request_focus();
 			self.komut_listesi(ui, &query)
 		}).and_then(|window| window.inner).flatten();
@@ -2792,7 +2795,7 @@ impl GridApp {
 		let mut open = self.lua_window;
 		if !open { return; }
 		let mut action = None;
-		egui::Window::new("Otomasyon").open(&mut open).vscroll(true).show(ctx, |ui| {
+		pencereler::pencere(ctx, "Otomasyon", &mut open).vscroll(true).show(ctx, |ui| {
 			if ui.button("Lua / MoonScript dosyası aç…").clicked() {
 				self.tarayici_ac(SecimTur::Lua);
 			}
@@ -3118,7 +3121,7 @@ impl GridApp {
 		let mut open = true;
 		let mut action = None;
 		let mut play = false;
-		egui::Window::new("Karaoke zamanlaması").open(&mut open).default_width(360.0).vscroll(true).show(ctx, |ui| {
+		pencereler::pencere(ctx, "Karaoke zamanlaması", &mut open).default_width(360.0).vscroll(true).show(ctx, |ui| {
 			ui.label(format!("Satır {}", state.row + 1));
 			let start = state.syllables[0].start;
 			let end = state.syllables.last().unwrap().end;
@@ -3252,7 +3255,7 @@ impl GridApp {
 		if self.current_revision != state.revision { return; }
 		let mut open = true;
 		let mut apply = false;
-		egui::Window::new("Kanji zaman aktarımı").open(&mut open)
+		pencereler::pencere(ctx, "Kanji zaman aktarımı", &mut open)
 			.default_width(360.0).vscroll(true).show(ctx, |ui| {
 			ui.horizontal_wrapped(|ui| {
 				ui.label("Kaynak satır");
@@ -3338,7 +3341,7 @@ impl GridApp {
 		if self.current_revision != state.revision { return; }
 		let mut open = true;
 		let mut apply = false;
-		egui::Window::new("Zamanlamayı düzelt").open(&mut open).vscroll(true).show(ctx, |ui| {
+		pencereler::pencere(ctx, "Zamanlamayı düzelt", &mut open).vscroll(true).show(ctx, |ui| {
 			ui.checkbox(&mut state.selected_only, "Yalnız seçili satırlar");
 			ui.label("Uygulanacak stiller");
 			ui.horizontal_wrapped(|ui| {
@@ -3626,8 +3629,7 @@ impl GridApp {
 		let mut acik = self.stil_win;
 		let mut sec = self.stil_sec;
 		let h = self.handle;
-		egui::Window::new(format!("{} Stil Yöneticisi", ikon::PALETTE))
-			.open(&mut acik)
+		pencereler::pencere(ui.ctx(), "Stil Yöneticisi", &mut acik)
 			.default_width(640.0)
 			.resizable(true)
 			.show(ui.ctx(), |su| {
@@ -4800,7 +4802,7 @@ impl GridApp {
 		if state.revision != self.current_revision { return; }
 		let mut open = true;
 		let mut apply = false;
-		egui::Window::new("ASS çözünürlüğünü uyarla").open(&mut open).show(ctx, |ui| {
+		pencereler::pencere(ctx, "ASS çözünürlüğünü uyarla", &mut open).show(ctx, |ui| {
 			ui.label(format!("Kaynak {} × {}", state.source.0, state.source.1));
 			ui.horizontal_wrapped(|ui| {
 				ui.label("Hedef genişlik");
@@ -6198,6 +6200,8 @@ impl GridApp {
 					v.son_tik = None;
 					ist.dur_istek = true;
 				}
+				// Düğme yerini korur; satır kayarsa sonraki tıklama yanlış yere düşer.
+				su.add_enabled(false, boyut(egui::Button::new(format!("{} Satırı oynat", ikon::PLAY))));
 			} else {
 				if su.add(boyut(egui::Button::new(format!("{} Oynat", ikon::PLAY))))
 					.on_hover_text("Geçerli kareden videonun sonuna kadar oynat (Boşluk)")
@@ -6220,8 +6224,10 @@ impl GridApp {
 					frame < v.frame || (forward && frame == v.frame)
 				});
 				let target = if forward { Some(index) } else { index.checked_sub(1) };
-				if let Some(&frame) = target.and_then(|index| v.keyframes().get(index)) {
-					if su.small_button(label).clicked() {
+				let hedef = target.and_then(|index| v.keyframes().get(index)).copied();
+				let dugme = su.add_enabled(hedef.is_some(), egui::Button::new(label).small());
+				if let Some(frame) = hedef {
+					if dugme.clicked() {
 						let previous = v.frame;
 						v.frame = frame;
 						if let Err(error) = v.cizim_cek(su.ctx()) {
@@ -6234,7 +6240,7 @@ impl GridApp {
 			if alta {
 				// Aegisub zaman alanı: "h:mm:ss.mmm - kare" (kare 0'dan başlar).
 				let ms = i64::from(v.kare_zamani(v.frame));
-				su.label(RichText::new(format!("{}{} - {}", ms_ass(ms), ms % 10, v.frame)).monospace());
+				su.add(egui::Label::new(RichText::new(format!("{}{} - {}", ms_ass(ms), ms % 10, v.frame)).monospace()).extend());
 				if !compact {
 					v.olcek_secimi(su, false);
 				}
@@ -6292,7 +6298,8 @@ impl GridApp {
 
 	fn video_icerik(&mut self, ui: &mut egui::Ui, mobil: bool, compact: bool) {
 		if !compact {
-			self.video_metadata_menu(ui);
+			// Masaüstünde bu komutlar Video menüsündedir; satırı videoya kalır.
+			if mobil { self.video_metadata_menu(ui); }
 			self.typeset_arac_cubugu(ui);
 		}
 		// P7.1: aegisub player penceresi (aktif satır) — v-blok ÖNCESİNDEN
@@ -6522,12 +6529,14 @@ impl GridApp {
 		}
 
 		let genislik = ui.available_width().max(1.0);
-		let yuk = if kompakt {
-			24.0
-		} else if mobil {
-			104.0
-		} else {
-			84.0
+		// Masaüstünde şerit panelin kalanını doldurur; sabit yükseklik panelden
+		// taşınca dalganın altı ve spektrumun alçak frekansları kesiliyordu.
+		let kalan = ui.clip_rect().bottom() - ui.cursor().top() - 14.0 - 2.0 * ui.spacing().item_spacing.y;
+		let yuk = match (mobil, kompakt) {
+			(true, true) => 24.0,
+			(true, false) => 104.0,
+			(false, true) => kalan.clamp(24.0, 260.0),
+			(false, false) => (kalan - 24.0).clamp(48.0, 260.0),
 		};
 		let (rul, rul_yanit) = ui.allocate_exact_size(
 			egui::vec2(genislik, 14.0),
@@ -6663,6 +6672,14 @@ impl GridApp {
 				a.secim = None;
 			}
 		}
+		// Sağ tık bitişi koyar (Aegisub); başlangıç seçimden, yoksa satırdan gelir.
+		if yanit.secondary_clicked() {
+			if let Some(p) = yanit.interact_pointer_pos() {
+				let son = yapis(crate::audio_timing::px_to_ornek(p.x - dik.left(), &g).clamp(0, a.toplam));
+				let bas = a.secim.map(|(bas, _)| bas).or(satir_zaman.map(|(_, bas, _)| ms_ornek(bas, a.rate)));
+				if let Some(bas) = bas.filter(|&bas| bas < son) { a.secim = Some((bas, son)); }
+			}
+		}
 
 		// --- seçili satırın başlangıç/bitiş tutamaçları (bırakınca yaz) ---
 		if let Some((idx, bas_ms, son_ms)) = satir_zaman {
@@ -6672,14 +6689,10 @@ impl GridApp {
 			let son_konum = a.tut_son.unwrap_or(son_sabit);
 			let bx = dik.left() + crate::audio_timing::ornek_to_px(bas_konum, &g);
 			let sx = dik.left() + crate::audio_timing::ornek_to_px(son_konum, &g);
-			let bas_tut = egui::Rect::from_center_size(
-				egui::pos2(bx, dik.top() + 8.0),
-				egui::vec2(15.0, 14.0),
-			);
-			let son_tut = egui::Rect::from_center_size(
-				egui::pos2(sx, dik.top() + 8.0),
-				egui::vec2(15.0, 14.0),
-			);
+			// Çizginin her yerinden tutulur, yalnız üstteki etiketten değil.
+			let bas_tut = egui::Rect::from_x_y_ranges(bx - 6.0..=bx + 6.0, dik.y_range());
+			// Çizginin her yerinden tutulur, yalnız üstteki etiketten değil.
+			let son_tut = egui::Rect::from_x_y_ranges(sx - 6.0..=sx + 6.0, dik.y_range());
 			let sag = a.d0.saturating_add(a.adet);
 			let yb = (bas_konum >= a.d0 && bas_konum <= sag).then(|| {
 				ui.interact(
@@ -6878,9 +6891,11 @@ impl GridApp {
 					h.label("satır seç");
 				}
 			});
-			ui.label(RichText::new(&a.info).weak());
-			ui.label(RichText::new(&a.ses_durum).weak());
-			if a.secim.is_none() || satir_zaman.is_none() {
+			if mobil {
+				ui.label(RichText::new(&a.info).weak());
+				ui.label(RichText::new(&a.ses_durum).weak());
+			}
+			if mobil && (a.secim.is_none() || satir_zaman.is_none()) {
 				ui.label(
 					RichText::new(
 						"Başlat/Bitir için dalgada seçim yap ve grid'den satır seç.",
@@ -8163,7 +8178,7 @@ impl GridApp {
 				}
 			}
 		}
-		egui::Window::new("Klavye kısayolları").open(&mut open).vscroll(true).show(ctx, |ui| {
+		pencereler::pencere(ctx, "Klavye kısayolları", &mut open).vscroll(true).show(ctx, |ui| {
 			ui.add(TextEdit::singleline(&mut self.ek.kisayol_ara).hint_text("Komut ya da tuş ara"));
 			let terim = self.ek.kisayol_ara.to_lowercase();
 			let mut kaldir = None;
@@ -9520,6 +9535,9 @@ mod tests {
 			apply_material_colors(&mut style, (mode, accent, surface, true));
 			let selection = style.visuals.selection;
 			assert!(kontrast(selection.stroke.color, selection.bg_fill) >= 4.5);
+			assert!(kontrast(style.visuals.strong_text_color(), style.visuals.panel_fill) >= 4.5, "kalın başlık okunmalı");
+			let basili = style.visuals.widgets.active;
+			assert!(kontrast(basili.fg_stroke.color, basili.bg_fill) >= 4.5, "basılı düğme okunmalı");
 			assert!(kontrast(style.visuals.weak_text_color.unwrap(), style.visuals.panel_fill) >= 7.0);
 		}
 	}

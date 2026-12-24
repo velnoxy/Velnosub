@@ -774,10 +774,11 @@ impl GridApp {
 	fn ara_penceresi(&mut self, ctx: &egui::Context) {
 		if !self.ara_win { return; }
 		let mut acik = true;
-		egui::Window::new("Bul ve değiştir").open(&mut acik).resizable(false).show(ctx, |ui| {
+		pencere(ctx, "Bul ve değiştir", &mut acik).resizable(false).show(ctx, |ui| {
 			egui::Grid::new("ara-alanlari").num_columns(2).show(ui, |ui| {
 				ui.label("Aranan");
 				let yanit = ui.text_edit_singleline(&mut self.ara_metin);
+				ilk_odak(ui, &yanit);
 				if yanit.lost_focus() && ui.input(|girdi| girdi.key_pressed(egui::Key::Enter)) { self.ara_ileri(); }
 				ui.end_row();
 				ui.label("Yenisi");
@@ -806,7 +807,7 @@ impl GridApp {
 	fn kaydir_penceresi(&mut self, ctx: &egui::Context) {
 		if !self.shift_win { return; }
 		let mut acik = true;
-		egui::Window::new("Zamanları kaydır").open(&mut acik).resizable(false).show(ctx, |ui| {
+		pencere(ctx, "Zamanları kaydır", &mut acik).resizable(false).show(ctx, |ui| {
 			let ayar = &mut self.ek.kaydir;
 			if self.video.is_none() { ayar.kareyle = false; }
 			ui.horizontal(|ui| {
@@ -858,8 +859,9 @@ impl GridApp {
 		let mut acik = true;
 		let mut uygula = false;
 		let ayar = &mut self.ek.sec;
-		egui::Window::new("Satır seç").open(&mut acik).resizable(false).show(ctx, |ui| {
-			ui.add(TextEdit::singleline(&mut ayar.metin).hint_text("Aranan metin"));
+		pencere(ctx, "Satır seç", &mut acik).resizable(false).show(ctx, |ui| {
+			let yanit = ui.add(TextEdit::singleline(&mut ayar.metin).hint_text("Aranan metin"));
+			ilk_odak(ui, &yanit);
 			secim_kutusu(ui, "sec-kip", &mut ayar.kip, &["İçeren", "Tam eşleşen", "Düzenli ifadeye uyan"]);
 			ui.checkbox(&mut ayar.tersi, "Eşleşmeyenleri seç");
 			ui.checkbox(&mut ayar.harf_duyarli, "Büyük/küçük harfe duyarlı");
@@ -895,7 +897,7 @@ impl GridApp {
 	fn uzerine_penceresi(&mut self, ctx: &egui::Context) {
 		let Some((satirlar, mut alanlar)) = self.ek.uzerine.take() else { return };
 		let (mut acik, mut uygula) = (true, false);
-		egui::Window::new("Üzerine yapıştır").open(&mut acik).resizable(false).show(ctx, |ui| {
+		pencere(ctx, "Üzerine yapıştır", &mut acik).resizable(false).show(ctx, |ui| {
 			ui.label(format!("Panodaki {} satırdan alınacak alanlar", satirlar.len()));
 			for (secili, ad) in alanlar.iter_mut().zip(islemler::UZERINE_ALANLAR) { ui.checkbox(secili, ad); }
 			ui.horizontal(|ui| {
@@ -919,7 +921,7 @@ impl GridApp {
 	fn disa_aktar_penceresi(&mut self, ctx: &egui::Context) {
 		let Some(mut ayar) = self.ek.disa_aktar.take() else { return };
 		let (mut acik, mut bicim) = (true, None);
-		egui::Window::new("Dışa aktar").open(&mut acik).resizable(false).show(ctx, |ui| {
+		pencere(ctx, "Dışa aktar", &mut acik).resizable(false).show(ctx, |ui| {
 			ui.label(RichText::new("Dönüşümler").strong());
 			ui.checkbox(&mut ayar.stil_duzelt, "Bulunmayan stilleri Default yap");
 			ui.checkbox(&mut ayar.bilgi_temizle, "Betik bilgilerini temizle");
@@ -1001,7 +1003,7 @@ impl GridApp {
 	fn bos_video_penceresi(&mut self, ctx: &egui::Context) {
 		let Some(mut ayar) = self.ek.bos_video.take() else { return };
 		let (mut acik, mut ac) = (true, false);
-		egui::Window::new("Boş video").open(&mut acik).resizable(false).show(ctx, |ui| {
+		pencere(ctx, "Boş video", &mut acik).resizable(false).show(ctx, |ui| {
 			ui.horizontal_wrapped(|ui| for (gen, yuk) in [(1280, 720), (1920, 1080), (3840, 2160), (640, 480)] {
 				if ui.selectable_label((ayar.gen, ayar.yuk) == (gen, yuk), format!("{gen}×{yuk}")).clicked() { (ayar.gen, ayar.yuk) = (gen, yuk); }
 			});
@@ -1036,7 +1038,7 @@ impl GridApp {
 		let Some((mut kare, mut saat)) = self.ek.git.take() else { return };
 		let Some(video) = &self.video else { return };
 		let (mut acik, mut git) = (true, false);
-		egui::Window::new("Git").open(&mut acik).resizable(false).show(ctx, |ui| {
+		pencere(ctx, "Git", &mut acik).resizable(false).show(ctx, |ui| {
 			ui.horizontal(|ui| {
 				ui.label("Kare");
 				if ui.add(egui::DragValue::new(&mut kare).range(0..=video.kareler - 1)).changed() { saat = ms_ass(i64::from(video.kare_zamani(kare))); }
@@ -1103,7 +1105,7 @@ impl GridApp {
 		let mut aileler: Vec<String> = self.stiller.iter().map(|stil| stil.font.clone()).collect();
 		aileler.sort();
 		aileler.dedup();
-		egui::Window::new("Yazı tipi").open(&mut acik).resizable(false).show(ctx, |ui| {
+		pencere(ctx, "Yazı tipi", &mut acik).resizable(false).show(ctx, |ui| {
 			ui.horizontal(|ui| {
 				ui.add(TextEdit::singleline(&mut sec.deger.ad).hint_text("Aile adı").desired_width(200.0));
 				ui.menu_button("Stillerden", |ui| for aile in aileler {
@@ -1143,7 +1145,7 @@ impl GridApp {
 		let Some(mut ayar) = self.ek.hizala.take() else { return };
 		let Some(video) = &self.video else { return };
 		let (mut acik, mut basla) = (true, false);
-		egui::Window::new("Videoya hizala").open(&mut acik).resizable(false).show(ctx, |ui| {
+		pencere(ctx, "Videoya hizala", &mut acik).resizable(false).show(ctx, |ui| {
 			ui.label("Seçilen noktanın rengi değişmediği sürece uzanan kare aralığını bulur ve seçili satırlara yazar.");
 			ui.horizontal(|ui| {
 				ui.label("Nokta (video pikseli)");
@@ -1193,7 +1195,7 @@ impl GridApp {
 	fn betik_ozellikleri(&mut self, ctx: &egui::Context) {
 		let Some(mut alanlar) = self.ek.ozellik.take() else { return };
 		let (mut acik, mut uygula, mut videodan) = (true, false, false);
-		egui::Window::new("Betik özellikleri").open(&mut acik).default_width(420.0).show(ctx, |ui| {
+		pencere(ctx, "Betik özellikleri", &mut acik).default_width(420.0).show(ctx, |ui| {
 			egui::Grid::new("betik-ozellikleri").num_columns(2).show(ui, |ui| for (ad, etiket, deger) in &mut alanlar {
 				ui.label(*etiket);
 				let secenekler: &[&str] = match *ad {
@@ -1247,7 +1249,7 @@ impl GridApp {
 		let mut acik = true;
 		let mut secilen = None;
 		let mut gec = 0;
-		egui::Window::new("Stil asistanı").open(&mut acik).default_width(360.0).show(ctx, |ui| {
+		pencere(ctx, "Stil asistanı", &mut acik).default_width(360.0).show(ctx, |ui| {
 			ui.label(format!("Satır {} / {} · {}", i + 1, self.rows.len(), self.rows[i].stil));
 			ui.label(RichText::new(islemler::etiketsiz(&self.rows[i].text).replace("\\N", "\n")).strong());
 			let yanit = ui.add(TextEdit::singleline(&mut yazilan).hint_text("Stil adının başını yaz, Enter ile uygula"));
@@ -1280,7 +1282,7 @@ impl GridApp {
 		let ekler = ekleri_al(h);
 		let mut acik = true;
 		let (mut cikar, mut sil) = (None, None);
-		egui::Window::new("Ekler").open(&mut acik).default_width(400.0).show(ctx, |ui| {
+		pencere(ctx, "Ekler", &mut acik).default_width(400.0).show(ctx, |ui| {
 			if ekler.is_empty() { ui.label("Bu altyazıda gömülü dosya yok."); }
 			ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
 				egui::Grid::new("ekler").num_columns(4).striped(true).show(ui, |ui| for (i, (ad, boy, font)) in ekler.iter().enumerate() {
@@ -1343,7 +1345,7 @@ impl GridApp {
 		if let Some(dosyalar) = self.ek.kurtarma.take() {
 			let mut acik = true;
 			let mut secilen = None;
-			egui::Window::new("Kurtarma kopyaları").open(&mut acik).default_width(420.0).show(ctx, |ui| {
+			pencere(ctx, "Kurtarma kopyaları", &mut acik).default_width(420.0).show(ctx, |ui| {
 				if dosyalar.is_empty() { ui.label("Henüz kurtarma kopyası yok."); }
 				ScrollArea::vertical().max_height(320.0).show(ui, |ui| for (yol, ad) in &dosyalar {
 					if ui.button(ad).clicked() { secilen = Some(yol.clone()); }
@@ -1355,18 +1357,18 @@ impl GridApp {
 				self.ek.kurtarma = Some(dosyalar);
 			}
 		}
-		egui::Window::new("İşlem günlüğü").open(&mut self.ek.gunluk_acik).default_width(480.0).show(ctx, |ui| {
+		pencere(ctx, "İşlem günlüğü", &mut self.ek.gunluk_acik).default_width(480.0).show(ctx, |ui| {
 			if ui.button("Tümünü kopyala").clicked() { ctx.copy_text(self.ek.gunluk.join("\n")); }
 			ScrollArea::vertical().max_height(320.0).stick_to_bottom(true).show(ui, |ui| for satir in &self.ek.gunluk { ui.label(satir); });
 		});
-		egui::Window::new("Hakkında").open(&mut self.ek.hakkinda_acik).resizable(false).show(ctx, |ui| {
+		pencere(ctx, "Hakkında", &mut self.ek.hakkinda_acik).resizable(false).show(ctx, |ui| {
 			ui.heading("Velnosub");
 			ui.label("Aegisub çekirdeği üzerine kurulu altyazı düzenleyici.");
 			ui.label(format!("Arayüz sürümü {}", env!("CARGO_PKG_VERSION")));
 			ui.hyperlink("https://github.com/velnoxy/velnosub");
 		});
 		if let Some(video) = &self.video {
-			egui::Window::new("Video ayrıntıları").open(&mut self.ek.ayrinti_acik).resizable(false).show(ctx, |ui| {
+			pencere(ctx, "Video ayrıntıları", &mut self.ek.ayrinti_acik).resizable(false).show(ctx, |ui| {
 				let sure = i64::from(video.kare_zamani(video.kareler - 1));
 				egui::Grid::new("video-ayrinti").num_columns(2).show(ui, |ui| {
 					for (ad, deger) in [
@@ -1399,7 +1401,7 @@ impl GridApp {
 		// Tercihler > Yollar; varsayılanı altyazının klasörüdür.
 		let toplama = self.yol_coz(&ayarlar::metin("Path/Fonts Collector Destination")).filter(|_| !cfg!(target_os = "android"));
 		let eksik = kayitlar.iter().filter(|kayit| kayit.status == 0).count();
-		egui::Window::new("Yazı tipi toplayıcı").open(&mut acik)
+		pencere(ctx, "Yazı tipi toplayıcı", &mut acik)
 			.default_width((ctx.content_rect().width() - 36.0).clamp(220.0, 520.0)).show(ctx, |ui| {
 			if kayitlar.is_empty() {
 				ui.label("Metin içeren altyazı satırı yok.");
@@ -1635,6 +1637,28 @@ pub(super) fn renkli_metin(ui: &egui::Ui, metin: &str, genislik: f32) -> std::sy
 	}
 	if is.text.is_empty() { is.append(metin, 0.0, egui::TextFormat::simple(font, normal)); }
 	ui.fonts_mut(|fontlar| fontlar.layout_job(is))
+}
+
+/// Araç pencerelerinin ortak kabuğu: menü çubuğunu örtmeyen ilk konum ve
+/// en üstteki pencereyi kapatan Escape.
+pub(super) fn pencere<'a>(ctx: &egui::Context, ad: &'a str, acik: &'a mut bool) -> egui::Window<'a> {
+	let id = egui::Id::unique(("pencere", ad));
+	let ustte = ctx.top_layer_id() == Some(egui::LayerId::new(egui::Order::Middle, id));
+	if ustte && !egui::Popup::is_any_open(ctx) && ctx.input(|girdi| girdi.key_pressed(egui::Key::Escape)) { *acik = false; }
+	let ekran = ctx.content_rect();
+	egui::Window::new(ad).id(id).open(acik)
+		.default_pos([(ekran.center().x - 260.0).max(ekran.left() + 8.0), ekran.top() + 90.0])
+}
+
+/// Pencere açıldığında ilk alana odaklanır; yoksa yazılanlar kısayol sayılırdı.
+fn ilk_odak(ui: &egui::Ui, yanit: &egui::Response) {
+	let (id, simdi) = (yanit.id.with("ilk-odak"), ui.ctx().cumulative_pass_nr());
+	let once: Option<u64> = ui.data_mut(|veri| {
+		let once = veri.get_temp(id);
+		veri.insert_temp(id, simdi);
+		once
+	});
+	if once.is_none_or(|once| once + 2 < simdi) { yanit.request_focus(); }
 }
 
 /// Altyazı metin kutusu: etiket renklendirme, Shift+Enter ile satır sonu ve

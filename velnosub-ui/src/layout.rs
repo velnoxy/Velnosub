@@ -69,7 +69,7 @@ pub(crate) fn bolmeler_ust(
 	let oran = video_oran.unwrap_or(16.0 / 9.0);
 	let video_gen = (ust_yuk * oran).clamp(gen * 0.32, gen * 0.52);
 	let sag_gen = gen - video_gen;
-	let ses_yuk = ust_yuk * 0.32;
+	let ses_yuk = ust_yuk * 0.42;
 	let duzen_yuk = ust_yuk - ses_yuk;
 	Bolmeler {
 		ust_yuk,
@@ -159,8 +159,8 @@ mod tests {
 		yakin(b.ust_yuk, 594.0, "ust_yuk");
 		yakin(b.video_gen, 1056.0, "video_gen");
 		yakin(b.sag_gen, 1344.0, "sag_gen");
-		yakin(b.ses_yuk, 190.08, "ses_yuk");
-		yakin(b.duzen_yuk, 403.92, "duzen_yuk");
+		yakin(b.ses_yuk, 249.48, "ses_yuk");
+		yakin(b.duzen_yuk, 344.52, "duzen_yuk");
 	}
 
 	#[test]
@@ -170,8 +170,8 @@ mod tests {
 		// 16:9 adayı 1564.4; genişliğin %52 üst sınırı 1331.2'ye kırpılır
 		yakin(b.video_gen, 1331.2, "video_gen");
 		yakin(b.sag_gen, 1228.8, "sag_gen");
-		yakin(b.ses_yuk, 281.6, "ses_yuk");
-		yakin(b.duzen_yuk, 598.4, "duzen_yuk");
+		yakin(b.ses_yuk, 369.6, "ses_yuk");
+		yakin(b.duzen_yuk, 510.4, "duzen_yuk");
 	}
 
 	#[test]
@@ -204,8 +204,8 @@ mod tests {
 		// 880 × 4/3 = 1173.33; alt/üst sınırların arasında kalır
 		yakin(b.video_gen, 1173.333, "video_gen");
 		yakin(b.sag_gen, 1386.667, "sag_gen");
-		yakin(b.ses_yuk, 281.6, "ses_yuk");
-		yakin(b.duzen_yuk, 598.4, "duzen_yuk");
+		yakin(b.ses_yuk, 369.6, "ses_yuk");
+		yakin(b.duzen_yuk, 510.4, "duzen_yuk");
 	}
 
 	#[test]

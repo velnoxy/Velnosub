@@ -284,8 +284,8 @@ impl GridApp {
 		let mut acik = true;
 		let mut kapat = false;
 		let ekran = ctx.content_rect().size();
-		egui::Window::new("Tercihler").open(&mut acik).collapsible(false)
-			.default_size([(ekran.x - 48.0).min(720.0), (ekran.y - 120.0).min(520.0)])
+		super::pencereler::pencere(ctx, "Tercihler", &mut acik).collapsible(false).resizable([true, false])
+			.default_width((ekran.x - 48.0).min(720.0))
 			.show(ctx, |ui| {
 				let dar = ui.available_width() < 520.0;
 				ui.add(TextEdit::singleline(&mut self.ek.tercih.ara).hint_text("Ayarlarda ara").desired_width(f32::INFINITY));
@@ -296,7 +296,8 @@ impl GridApp {
 						if ui.selectable_label(terim.is_empty() && sayfa == i, ad).clicked() { secilen.set(Some(i)); }
 					}
 				};
-				let yuk = (ui.available_height() - 40.0).clamp(160.0, (ekran.y - 180.0).max(160.0));
+				// Kalan yükseklikten hesaplamak pencereyi her karede biraz daha uzatırdı.
+				let yuk = (ekran.y - 260.0).clamp(160.0, 440.0);
 				if dar {
 					ui.horizontal_wrapped(sayfalar);
 					ui.separator();

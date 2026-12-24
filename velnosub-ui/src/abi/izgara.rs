@@ -25,6 +25,23 @@ const SUTUNLAR: [(&str, f32); 12] = [
 	("Sağ", 40.0), ("Dikey", 48.0), ("Metin", 220.0),
 ];
 
+/// Tıklama anındaki değiştirici tuşlar. `input.modifiers` karenin sonundaki
+/// durumdur; tuş aynı karede bırakılırsa Shift/Ctrl kaybolurdu.
+fn tik_tuslari(ui: &egui::Ui) -> egui::Modifiers {
+	ui.input(|girdi| girdi.events.iter().rev().find_map(|olay| match olay {
+		egui::Event::PointerButton { button: egui::PointerButton::Primary, pressed: false, modifiers, .. } => Some(*modifiers),
+		_ => None,
+	}).unwrap_or(girdi.modifiers))
+}
+
+/// Sağ tık menüsünde üst menü adı görünmediğinden gereken yerde öne eklenir.
+fn sag_tik_etiketi(komut: &Komut) -> String {
+	match komut.menu.split_once('|') {
+		Some((_, ust @ ("Böl" | "Birleştir" | "Kesintisiz yap"))) => format!("{ust}: {}", komut.etiket),
+		_ => komut.etiket.to_owned(),
+	}
+}
+
 fn komut_bul(kimlik: &str) -> Option<&'static Komut> { KOMUTLAR.iter().find(|komut| komut.kimlik == kimlik) }
 
 /// Satırın hücrelerini çizer; `renkler` hücre başına yazı rengidir.
@@ -100,7 +117,7 @@ impl GridApp {
 	}
 
 	/// Tıklama kuralları: yalın tık tek seçim, Ctrl ekle/çıkar, Shift aralık.
-	fn satir_tikla(&mut self, i: usize, tuslar: egui::Modifiers) {
+	pub(super) fn satir_tikla(&mut self, i: usize, tuslar: egui::Modifiers) {
 		if tuslar.shift {
 			let capa = self.ek.capa.or(self.secili).filter(|&capa| capa < self.rows.len()).unwrap_or(i);
 			let (bas, son) = (capa.min(i), capa.max(i));
@@ -178,8 +195,9 @@ impl GridApp {
 					let selected = if self.multi_select { self.marked_rows.contains(&i) } else { self.secili == Some(i) };
 					let kat = self.ek.katlar.iter().find(|kat| kat.bas == i);
 					if response.clicked() {
-						tiklanan = Some((i, ui.input(|girdi| girdi.modifiers)));
-						cift = response.double_clicked();
+						tiklanan = Some((i, tik_tuslari(ui)));
+						// Farklı satırlara art arda tıklama çift tık sayılmaz.
+						cift = response.double_clicked() && self.ek.capa == Some(i);
 						kat_tik = kat.is_some() && response.interact_pointer_pos().is_some_and(|yer| yer.x < rect.left() + 18.0);
 					} else if response.secondary_clicked() && !selected {
 						tiklanan = Some((i, egui::Modifiers::NONE));
@@ -226,7 +244,7 @@ impl GridApp {
 					response.context_menu(|ui| for oge in SAG_TIK {
 						let Some(oge) = oge.map(komut_bul) else { ui.separator(); continue };
 						let Some(oge) = oge else { continue };
-						if ui.add_enabled(self.kosul_uygun(oge.kosul), egui::Button::new(oge.etiket)
+						if ui.add_enabled(self.kosul_uygun(oge.kosul), egui::Button::new(sag_tik_etiketi(oge))
 							.shortcut_text(self.kisayol_metni(ui.ctx(), oge))).clicked() {
 							komut = Some(oge);
 							ui.close();
@@ -254,5 +272,23 @@ impl GridApp {
 			let ctx = ui.ctx().clone();
 			self.komut_calistir(komut, &ctx);
 		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// Shift, tıklamayla aynı karede bırakılsa da aralık seçimi yapılmalı.
+	#[test]
+	fn tik_tuslari_olaydan_okunur() {
+		let ctx = egui::Context::default();
+		let olaylar = [true, false].map(|pressed| egui::Event::PointerButton {
+			pos: egui::pos2(5.0, 5.0), button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::SHIFT,
+		});
+		let mut tuslar = egui::Modifiers::NONE;
+		let mut cikis = ctx.run_ui(egui::RawInput { events: olaylar.to_vec(), ..Default::default() }, |ui| tuslar = tik_tuslari(ui));
+		cikis.textures_delta.clear();
+		assert!(tuslar.shift);
 	}
 }

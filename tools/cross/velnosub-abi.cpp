@@ -2352,6 +2352,12 @@ static std::string utf16be_utf8(const FT_Byte *veri, unsigned uzunluk) {
 	return cikti;
 }
 
+// Tam ad aile adıyla aynı olabilir ("Arial"); ayrı anahtarda durmazsa aynı
+// ailenin kalın/italik dosyasının yerini kapar.
+static FontAnahtari tam_ad_anahtari(std::string const& kucuk_ad) {
+	return {std::string(1, '\x01') + kucuk_ad, false, false};
+}
+
 // Yüzü bütün adlarıyla dizine ekler. `family_name` ASCII dışı harfleri '?'
 // yaptığından asıl adlar `name` tablosundan okunur. Tam ad ve PostScript adı
 // tek bir yüzü gösterir; bu yüzden kalın/italik isteği ne olursa olsun eşleşir.
@@ -2363,8 +2369,7 @@ static void yuz_adlarini_ekle(FT_Face yuz, FontYeri const& yer, std::map<FontAna
 	};
 	auto tam_ad = [&](std::string const& ad) {
 		if (ad.empty()) return;
-		auto kucuk = boost::to_lower_copy(ad);
-		for (int i = 0; i < 4; ++i) dizin.emplace(FontAnahtari{kucuk, i & 1, i & 2}, yer);
+		dizin.emplace(tam_ad_anahtari(boost::to_lower_copy(ad)), yer);
 	};
 	std::vector<std::string> tam_adlar;
 	if (yuz->family_name) aile(yuz->family_name);
@@ -2527,6 +2532,7 @@ int velnosub_abi_collect_fonts(int h, void *data, ReportFont report) {
 			if (!name.empty() && name.front() == '@') name.erase(0, 1);
 			name = boost::to_lower_copy(name);
 			auto match = available.find(Font{name, bold, italic});
+			if (match == available.end()) match = available.find(tam_ad_anahtari(name));
 			int status = match == available.end() ? 0 : (match->second.gomulu ? 2 : 1);
 			if (!status) {
 				// Aynı ailenin en yakın kesimi: önce italik, sonra kalın farkı göz ardı edilir.

@@ -180,6 +180,14 @@ pub(crate) const KOMUTLAR: &[Komut] = &[
 	k("video/play/toggle", "Videoyu oynat", "", V, &[(CT, Key::P)], |a, _| a.oynat_duraklat()),
 	k("video/play/line", "Satırı oynat", "Video", V, &[], |a, _| a.oynat_komutu = Some(OynatKomutu::Satir)),
 	k("video/stop", "Durdur", "Video", V, &[], |a, _| a.stop_timeline_playback()),
+	k("grid/line/page_up", "Bir sayfa yukarı", "", Her, &[(YOK, Key::PageUp)], |a, _| a.satira_atla(-10, false)),
+	k("grid/line/page_down", "Bir sayfa aşağı", "", Her, &[(YOK, Key::PageDown)], |a, _| a.satira_atla(10, false)),
+	k("grid/line/first", "İlk satır", "", Her, &[(YOK, Key::Home)], |a, _| a.satira_atla(isize::MIN, false)),
+	k("grid/line/last", "Son satır", "", Her, &[(YOK, Key::End)], |a, _| a.satira_atla(isize::MAX, false)),
+	k("grid/select/up", "Seçimi yukarı genişlet", "", S, &[(SH, Key::ArrowUp)], |a, _| a.satira_atla(-1, true)),
+	k("grid/select/down", "Seçimi aşağı genişlet", "", S, &[(SH, Key::ArrowDown)], |a, _| a.satira_atla(1, true)),
+	k("grid/select/first", "Seçimi başa kadar genişlet", "", S, &[(SH, Key::Home)], |a, _| a.satira_atla(isize::MIN, true)),
+	k("grid/select/last", "Seçimi sona kadar genişlet", "", S, &[(SH, Key::End)], |a, _| a.satira_atla(isize::MAX, true)),
 	k("video/frame/next", "Sonraki kare", "Video|Git", V, &[(YOK, Key::ArrowRight)], |a, c| a.kare_adimla(c, 1)),
 	k("video/frame/prev", "Önceki kare", "Video|Git", V, &[(YOK, Key::ArrowLeft)], |a, c| a.kare_adimla(c, -1)),
 	k("video/frame/next/keyframe", "Sonraki ana kare", "Video|Git", V, &[(SH, Key::ArrowRight)], |a, c| a.ana_kareye_git(c, true)),
@@ -303,7 +311,7 @@ const AYRACLAR: &[&str] = &[
 
 /// Tuş basılı tutulunca yinelenen komutlar.
 pub(crate) fn tekrarlanir(kimlik: &str) -> bool {
-	["grid/line/", "video/frame/next", "video/frame/prev", "time/length/", "time/start/", "audio/scroll/"]
+	["grid/line/", "grid/select/", "video/frame/next", "video/frame/prev", "time/length/", "time/start/", "audio/scroll/"]
 		.iter().any(|onek| kimlik.starts_with(onek))
 }
 
@@ -473,7 +481,12 @@ impl GridApp {
 		let odak = ctx.memory(|bellek| bellek.focused());
 		// Düzenleme kutusunda Enter: sonraki satıra geç (Aegisub `SubtitleEditBox`).
 		if odak.is_some() && odak == self.secili.map(metin_kimligi)
-			&& ui.input_mut(|girdi| girdi.modifiers.is_none() && girdi.consume_key(Modifiers::NONE, Key::Enter)) {
+			&& ui.input_mut(|girdi| {
+				// `consume_key` fazladan Shift'i yok sayar; Shift+Enter satır sonudur.
+				let yalin = girdi.events.iter().any(|olay| matches!(olay,
+					egui::Event::Key { key: Key::Enter, pressed: true, modifiers, .. } if modifiers.is_none()));
+				yalin && girdi.consume_key(Modifiers::NONE, Key::Enter)
+			}) {
 			self.satira_git(1, true);
 			if let Some(i) = self.secili { ctx.memory_mut(|bellek| bellek.request_focus(metin_kimligi(i))); }
 			return;
@@ -702,6 +715,20 @@ impl GridApp {
 		self.secim_yap(vec![hedef], hedef);
 	}
 
+	/// Listede `adim` satır ilerler, uçlarda durur; `uzat` seçimi çapadan genişletir.
+	fn satira_atla(&mut self, adim: isize, uzat: bool) {
+		let gorunur = &self.ek.gorunur;
+		if gorunur.is_empty() { return; }
+		let yer = self.secili.map_or(0, |i| gorunur.partition_point(|&satir| satir < i)) as isize;
+		let hedef = gorunur[yer.saturating_add(adim).clamp(0, gorunur.len() as isize - 1) as usize];
+		if uzat {
+			self.satir_tikla(hedef, Modifiers::SHIFT);
+			self.ek.gridi_kaydir = true;
+		} else {
+			self.secim_yap(vec![hedef], hedef);
+		}
+	}
+
 	pub(super) fn satirlari_kopyala(&mut self, ctx: &egui::Context) {
 		let satirlar = self.selected_rows();
 		if satirlar.is_empty() { return; }
@@ -835,7 +862,10 @@ impl GridApp {
 		for i in self.selected_rows() {
 			let mut eski = self.satir_al(i);
 			let mut yeni = eski.clone();
-			if kare < video.bas_karesi(eski.bas) || kare > video.bitis_karesi(eski.son) {
+			let (ilk, son) = (video.bas_karesi(eski.bas), video.bitis_karesi(eski.son));
+			// Satırın ucundaki karede bölmek sıfır süreli satır üretirdi.
+			if kare == if once { ilk } else { son } { continue; }
+			if kare < ilk || kare > son {
 				// Kare satırın dışında: yeni satır yalnız bu kareyi kaplar.
 				yeni.bas = video.bas_zamani(kare);
 				yeni.son = video.bitis_zamani(kare);
@@ -848,7 +878,10 @@ impl GridApp {
 			}
 			degisim.push((i, eski, yeni));
 		}
-		if degisim.is_empty() { return; }
+		if degisim.is_empty() {
+			self.note = format!("Bölünemedi: video satırın {} karesinde", if once { "ilk" } else { "son" });
+			return;
+		}
 		if self.apply_document_edit("Satırlar karede bölündü", |h| {
 			for (i, eski, yeni) in degisim.iter().rev() {
 				satir_yaz(h, *i, eski)?;
