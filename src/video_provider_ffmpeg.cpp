@@ -61,6 +61,9 @@ class FFmpegVideoProvider final : public VideoProvider {
 
 	/// ycbcr → BGRA ölçekleyici
 	SwsContext *scaler = nullptr;
+	/// Videonun renk matrisi ve aralığı (belirtilmemişse boyuttan tahmin edilir)
+	int color_space = AGI_CS_UNSPECIFIED;
+	int color_range = AGI_CR_UNSPECIFIED;
 
 	/// arama durumu: her karenin PTS'i (akış time_base) sırayla birikir
 	std::vector<int64_t> frame_pts;
@@ -342,6 +345,18 @@ private:
 		if (!scaler)
 			throw VideoOpenError("ffmpeg video provider: swscale kurulamadı");
 
+		// swscale matrisi kendisi seçmez, söylenmezse her videoyu BT.601 sayar.
+		color_space = codec_ctx->colorspace;
+		const bool full_range = codec_ctx->color_range == AVCOL_RANGE_JPEG;
+		ColorMatrix::guess_colorspace(color_space, color_range, width, height);
+		// guess_colorspace aralığı hep sınırlı (TV) sayar; tam aralık korunur.
+		color_range = full_range ? AGI_CR_JPEG : AGI_CR_MPEG;
+		if (color_space != AGI_CS_RGB) {
+			const int *coefficients = sws_getCoefficients(color_space);
+			sws_setColorspaceDetails(scaler, coefficients, full_range,
+			                         coefficients, 1, 0, 1 << 16, 1 << 16);
+		}
+
 		cur_frame = av_frame_alloc();
 		if (!cur_frame) throw VideoOpenError("ffmpeg video provider: kare tamponu yok");
 		frame_buf.resize((size_t)width * height * 4);
@@ -409,10 +424,7 @@ public:
 	std::vector<int> GetKeyFrames() const override { return keyframes; }
 
 	std::string GetColorSpace() const override {
-		AVStream *st = fmt->streams[stream_idx];
-		int cs = (int)st->codecpar->color_space;
-		int cr = st->codecpar->color_range == AVCOL_RANGE_JPEG ? AGI_CR_JPEG : AGI_CR_MPEG;
-		return ColorMatrix::colormatrix_description(cs, cr);
+		return ColorMatrix::colormatrix_description(color_space, color_range);
 	}
 
 	std::string GetDecoderName() const override { return "FFmpeg (velnosub)"; }

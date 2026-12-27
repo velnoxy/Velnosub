@@ -10117,6 +10117,26 @@ mod tests {
 		app.yerles();
 	}
 
+	/// Üç video da aynı rengi (200, 60, 60) farklı matris ve aralıkla saklar.
+	#[test]
+	fn video_renkleri_kendi_matrisiyle_cozulur() {
+		extern "C" fn iptal_yok(_: *const std::ffi::c_void) -> c_int { 0 }
+		let _sira = belge_sirasi();
+		let kok = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+		std::env::set_var("VELNOSUB_CONFIG_JSON", kok.join("../src/libresrc/default_config.json"));
+		drop(GridApp::new(None, None));
+		let renkler = ["bt601.mp4", "bt709.mp4", "tam-aralik.mp4"].map(|ad| {
+			let yol = CString::new(kok.join("testdata").join(ad).to_str().unwrap()).unwrap();
+			let kol = unsafe { velnosub_ui_open_video(yol.as_ptr(), iptal_yok, std::ptr::null()) };
+			assert!(kol >= 0, "{ad}: {}", last_error());
+			let bgra = video_kare(kol, 0, 64, 64).unwrap();
+			unsafe { velnosub_abi_video_close(kol) };
+			let orta = (32 * 64 + 32) * 4;
+			(ad, [bgra[orta + 2], bgra[orta + 1], bgra[orta]])
+		});
+		assert!(renkler.iter().all(|(_, renk)| renk.iter().zip([200u8, 60, 60]).all(|(&bulunan, beklenen)| bulunan.abs_diff(beklenen) <= 3)), "{renkler:?}");
+	}
+
 	#[test]
 	fn metin_duzenlenince_onizleme_yenilenir() {
 		let _sira = belge_sirasi();
