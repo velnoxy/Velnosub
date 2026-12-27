@@ -140,6 +140,7 @@ pub(crate) const KOMUTLAR: &[Komut] = &[
 	k("tool/style/manager", "Stil yöneticisi…", "Altyazı", Her, &[], |a, _| a.stil_win = true),
 	k("tool/style/assistant", "Stil asistanı…", "Altyazı", S, &[], |a, _| a.stil_asistani_ac()),
 	k("tool/translation_assistant", "Çeviri asistanı…", "Altyazı", S, &[], |a, _| a.open_translation()),
+	k("tool/assdraw", "ASSDraw (vektör çizim)…", "Altyazı", Her, &[], |a, _| a.cizim_ac()),
 	k("subtitle/spellcheck", "Yazım denetimi…", "Altyazı", Her, &[], |a, _| a.yazim_ac()),
 	k("tool/resampleres", "Çözünürlüğü uyarla…", "Altyazı", Her, &[], |a, _| a.open_resample_dialog()),
 	// Zamanlama
@@ -360,7 +361,7 @@ pub(super) fn satir_yaz(h: c_int, i: usize, satir: &Satir) -> Result<(), String>
 	abi(unsafe { velnosub_abi_line_margins(h, i as c_int, sol, sag, dikey) })
 }
 
-fn satir_koy(h: c_int, i: usize, satir: &Satir) -> Result<(), String> {
+pub(super) fn satir_koy(h: c_int, i: usize, satir: &Satir) -> Result<(), String> {
 	satir_ekle(h, i, &satir.metin, &ms_ass(satir.bas), &ms_ass(satir.son), &satir.stil)?;
 	satir_yaz(h, i, satir)
 }
@@ -639,7 +640,7 @@ impl GridApp {
 		self.satirlari_duzenle(self.selected_rows(), etiket, degistir)
 	}
 
-	fn varsayilan_satir(&self) -> Satir {
+	pub(super) fn varsayilan_satir(&self) -> Satir {
 		Satir { son: ayarlar::sayi("Timing/Default Duration").max(100), stil: "Default".into(), ..Default::default() }
 	}
 

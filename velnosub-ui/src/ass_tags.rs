@@ -85,6 +85,65 @@ fn translation_keeps_ass_structure() {
 	assert_eq!(translation_ranges("Önce {eksik"), [0..6, 6..12]);
 }
 
+/// Satırı düz parçalara ayırır: (aralık, o parçada geçerli `\p` değeri). İkinci değer sondaki `\p`.
+fn duz_parcalar(metin: &str) -> (Vec<(std::ops::Range<usize>, i32)>, i32) {
+	let (mut parcalar, mut p, mut yer) = (Vec::new(), 0, 0);
+	while yer < metin.len() {
+		if let Some(kapanis) = metin[yer..].strip_prefix('{').and_then(|ic| ic.find('}')) {
+			let blok = &metin[yer + 1..yer + 1 + kapanis];
+			for etiket in etiketler(blok).iter().filter(|etiket| etiket.ad == "p") {
+				p = blok[etiket.deger_bas..etiket.deger_son].trim().parse().unwrap_or(0);
+			}
+			yer += kapanis + 2;
+			continue;
+		}
+		let ilk = yer + metin[yer..].chars().next().map_or(1, char::len_utf8);
+		let son = metin[ilk..].find('{').map_or(metin.len(), |i| ilk + i);
+		if !metin[yer..son].trim().is_empty() { parcalar.push((yer..son, p)); }
+		yer = son;
+	}
+	(parcalar, p)
+}
+
+/// Satırdaki ilk çizim: (komutların aralığı, `\p` değeri).
+pub(crate) fn cizim_bul(metin: &str) -> Option<(std::ops::Range<usize>, i32)> {
+	duz_parcalar(metin).0.into_iter().find(|&(_, p)| p > 0)
+}
+
+/// `\p` değerinin koordinat çarpanı: `\p1` 1, `\p2` 2, `\p3` 4…
+pub(crate) fn cizim_carpani(p: i32) -> f64 { f64::from(1u32 << (p.clamp(1, 30) - 1)) }
+
+/// Satırın çizimini değiştirir; `yaz` komutları verilen çarpanla üretir.
+/// Çizim yoksa ekler. `None`: satırda metin var, üstüne yazılmamalı.
+pub(crate) fn cizim_koy(metin: &str, yaz: impl Fn(f64) -> String) -> Option<String> {
+	if let Some((aralik, p)) = cizim_bul(metin) {
+		return Some(format!("{}{}{}", &metin[..aralik.start], yaz(cizim_carpani(p)), &metin[aralik.end..]));
+	}
+	let (parcalar, p) = duz_parcalar(metin);
+	if !parcalar.is_empty() { return None; }
+	let bas = match metin.trim() {
+		"" => r"{\an7\pos(0,0)\p1}".to_owned(),
+		_ if p > 0 => metin.to_owned(),
+		_ => format!(r"{metin}{{\p1}}"),
+	};
+	Some(bas + &yaz(cizim_carpani(p)))
+}
+
+#[cfg(test)]
+#[test]
+fn cizim_yalniz_kendi_yerine_yazilir() {
+	let yaz = |carpan: f64| format!("m {carpan} 0");
+	let koy = |metin: &str| cizim_koy(metin, yaz);
+	assert_eq!(koy(r"{\pos(1,2)\p1}m 0 0 l 8 8{\p0}son").unwrap(), r"{\pos(1,2)\p1}m 1 0{\p0}son");
+	assert_eq!(koy(r"Metin{\p4}m 0 0").unwrap(), r"Metin{\p4}m 8 0");
+	assert_eq!(koy(r"{\pos(1,2)}").unwrap(), r"{\pos(1,2)}{\p1}m 1 0");
+	assert_eq!(koy(r"{\p2}").unwrap(), r"{\p2}m 2 0");
+	assert_eq!(koy("").unwrap(), r"{\an7\pos(0,0)\p1}m 1 0");
+	assert_eq!(koy(r"{\i1}İki söz"), None);
+	assert_eq!(cizim_bul(r"{\pos(5,5)}yazı{\pbo3}"), None);
+	assert_eq!(cizim_bul(r"{\p1}m 0 0"), Some((5..10, 1)));
+}
+
 /// Bir override bloğundaki etiketleri bayt aralıklarıyla çıkar.
 fn etiketler(blok: &str) -> Vec<Etiket> {
 	let mut out = Vec::new();

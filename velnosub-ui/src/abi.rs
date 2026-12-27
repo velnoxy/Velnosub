@@ -52,6 +52,7 @@ mod ikon {
 }
 
 mod ayarlar;
+mod cizim;
 mod gorsel;
 mod izgara;
 pub(crate) mod komutlar;
@@ -1561,6 +1562,8 @@ enum SecimTur {
 	StilBetigi,
 	/// Altyazıya gömülecek grafik.
 	Ek,
+	/// ASSDraw penceresinin arka plan resmi.
+	CizimArka,
 }
 
 #[derive(Clone)]
@@ -1596,6 +1599,7 @@ impl Tarayici {
 				"mpg", "mpeg", "wmv", "flv", "ogv", "vob", "3gp",
 			],
 			SecimTur::Lua => &["lua", "moon"],
+			SecimTur::CizimArka => &["png", "jpg", "jpeg", "bmp"],
 			SecimTur::Font => &["ttf", "ttc", "otf"],
 			SecimTur::Ses => &["mp3", "m4a", "aac", "flac", "opus", "ogg", "wav", "mka", "wv"],
 		}
@@ -3497,7 +3501,7 @@ impl GridApp {
 				SecimTur::Keyframes => 7,
 				SecimTur::DictionaryRules => 8,
 				SecimTur::DictionaryWords => 9,
-				SecimTur::StilBetigi | SecimTur::Ek => 0,
+				SecimTur::StilBetigi | SecimTur::Ek | SecimTur::CizimArka => 0,
 			};
 			self.android_belge_sec(AndroidBelge::Ac(tur), kind, "", "");
 		}
@@ -3621,7 +3625,7 @@ impl GridApp {
 					SecimTur::Font => "EKLE (font)",
 					SecimTur::Timecodes | SecimTur::Keyframes |
 					SecimTur::DictionaryRules | SecimTur::DictionaryWords |
-					SecimTur::StilBetigi | SecimTur::Ek => "Aç",
+					SecimTur::StilBetigi | SecimTur::Ek | SecimTur::CizimArka => "Aç",
 				};
 				p.horizontal(|h| {
 					if h.add(

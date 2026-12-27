@@ -42,7 +42,7 @@ fn move_yaz(metin: &str, uc: [(f64, f64); 2], zaman: Option<[f64; 2]>) -> String
 	ass_tags::etiket_yaz(metin, "move", &format!("({},{},{},{}{zaman})", sayi(uc[0].0), sayi(uc[0].1), sayi(uc[1].0), sayi(uc[1].1)))
 }
 
-fn nokta_oku(metin: &str, ad: &str) -> Option<(f64, f64)> {
+pub(super) fn nokta_oku(metin: &str, ad: &str) -> Option<(f64, f64)> {
 	match sayilar_al(&ass_tags::etiket_al(metin, ad)?)[..] { [x, y, ..] => Some((x, y)), _ => None }
 }
 
@@ -114,20 +114,25 @@ pub(super) fn yol_yaz(metin: &str, dugumler: &[Dugum], iclip: bool) -> String {
 /// Tıklama kipleri. `yakin` betik biriminde isabet payıdır; `None`: değişiklik yok.
 pub(super) fn vektor_tikla(metin: &str, kip: VektorKip, p: (f64, f64), yakin: f64, iclip: bool) -> Result<Option<String>, String> {
 	let mut dugumler = yol_oku(metin)?;
+	Ok(vektor_isle(&mut dugumler, kip, p, yakin).then(|| yol_yaz(metin, &dugumler, iclip)))
+}
+
+/// Tıklamayı yola uygular (vektör kırpma ve ASSDraw ortak); `false`: isabet yok.
+pub(super) fn vektor_isle(dugumler: &mut Vec<Dugum>, kip: VektorKip, p: (f64, f64), yakin: f64) -> bool {
 	match kip {
-		VektorKip::Cizgi | VektorKip::Egri => yol::ekle(&mut dugumler, p, kip == VektorKip::Egri),
+		VektorKip::Cizgi | VektorKip::Egri => yol::ekle(dugumler, p, kip == VektorKip::Egri),
 		VektorKip::Donustur | VektorKip::Ekle => {
-			let Some((sira, t, _)) = yol::en_yakin(&dugumler, p).filter(|&(.., d)| d <= yakin) else { return Ok(None) };
-			if kip == VektorKip::Ekle { yol::araya_ekle(&mut dugumler, sira, t); } else { yol::donustur(&mut dugumler, sira); }
+			let Some((sira, t, _)) = yol::en_yakin(dugumler, p).filter(|&(.., d)| d <= yakin) else { return false };
+			if kip == VektorKip::Ekle { yol::araya_ekle(dugumler, sira, t); } else { yol::donustur(dugumler, sira); }
 		}
 		VektorKip::Sil => {
 			let uzaklik = |d: &Dugum| { let q = d.son(); (q.0 - p.0).hypot(q.1 - p.1) };
-			let Some((i, _)) = dugumler.iter().map(uzaklik).enumerate().filter(|&(_, d)| d <= yakin).min_by(|a, b| a.1.total_cmp(&b.1)) else { return Ok(None) };
-			yol::sil(&mut dugumler, i);
+			let Some((i, _)) = dugumler.iter().map(uzaklik).enumerate().filter(|&(_, d)| d <= yakin).min_by(|a, b| a.1.total_cmp(&b.1)) else { return false };
+			yol::sil(dugumler, i);
 		}
-		VektorKip::Surukle | VektorKip::Serbest | VektorKip::SerbestYumusak => return Ok(None),
+		VektorKip::Surukle | VektorKip::Serbest | VektorKip::SerbestYumusak => return false,
 	}
-	Ok(Some(yol_yaz(metin, &dugumler, iclip)))
+	true
 }
 
 /// `16:9`, `1920x1080` ya da `2.39`.

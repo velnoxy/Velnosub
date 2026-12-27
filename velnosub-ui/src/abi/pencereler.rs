@@ -170,6 +170,8 @@ pub(super) struct EkDurum {
 	oto_kayit: Option<(Instant, u64)>,
 	betikler_tarandi: bool,
 	sozluk_denendi: bool,
+	/// Açık ASSDraw penceresi.
+	pub cizim: Option<Box<super::cizim::CizimPenceresi>>,
 }
 
 const BETIK_ALANLARI: [(&str, &str); 7] = [
@@ -605,6 +607,7 @@ impl GridApp {
 					self.note = format!("{adet} stil içe aktarıldı");
 				}
 			}
+			SecimTur::CizimArka => self.cizim_arka_sec(yol),
 			SecimTur::Ek => {
 				self.apply_document_edit("Dosya eklendi", |h| {
 					let yol = c_metin(yol)?;
@@ -736,6 +739,7 @@ impl GridApp {
 		self.sorular(ctx);
 		self.bilgi_pencereleri(ctx);
 		self.ayrik_video_penceresi(ctx);
+		self.cizim_penceresi(ctx);
 	}
 
 	fn arama_hazirla(&mut self) -> Option<Arama> {

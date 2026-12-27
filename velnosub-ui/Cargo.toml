@@ -12,6 +12,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 eframe = { version = "0.37", default-features = false, features = ["glow", "default_fonts", "android-native-activity"] }
+image = { version = "0.25", default-features = false, features = ["bmp", "jpeg", "png"] }
 png = "0.18"
 regex = "1.13.2"
 spellbook = "=0.4.2"

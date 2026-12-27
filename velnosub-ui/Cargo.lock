@@ -1593,6 +1593,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -3490,6 +3492,7 @@ dependencies = [
  "cc",
  "discord-rich-presence",
  "eframe",
+ "image",
  "png",
  "regex",
  "spellbook",

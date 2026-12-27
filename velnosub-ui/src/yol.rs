@@ -30,6 +30,11 @@ pub(crate) fn coz(deger: &str) -> Option<Vec<Dugum>> {
 		}
 		None => (1.0, ic),
 	};
+	cizim_coz(cizim, carpan)
+}
+
+/// Çizim komutlarını (`m 0 0 l …`) çözer; `carpan` `\p` ölçeğinin böleni.
+pub(crate) fn cizim_coz(cizim: &str, carpan: f64) -> Option<Vec<Dugum>> {
 	let mut yol = Vec::new();
 	let mut komut = ' ';
 	let mut sayilar: Vec<f64> = Vec::new();
@@ -53,12 +58,14 @@ pub(crate) fn coz(deger: &str) -> Option<Vec<Dugum>> {
 	(sayilar.is_empty() && matches!(yol.first(), Some(Dugum::Tasi(_)))).then_some(yol)
 }
 
-pub(crate) fn yaz(yol: &[Dugum]) -> String {
+pub(crate) fn yaz(yol: &[Dugum]) -> String { format!("({})", cizim_yaz(yol, 1.0)) }
+
+pub(crate) fn cizim_yaz(yol: &[Dugum], carpan: f64) -> String {
 	let sayi = |v: f64| {
 		let metin = format!("{v:.2}");
 		match metin.trim_end_matches('0').trim_end_matches('.') { "-0" => "0".to_owned(), kisa => kisa.to_owned() }
 	};
-	let mut cikti = String::from("(");
+	let mut cikti = String::new();
 	let mut onceki = ' ';
 	for dugum in yol {
 		let (harf, noktalar): (char, &[Nokta]) = match dugum {
@@ -66,12 +73,11 @@ pub(crate) fn yaz(yol: &[Dugum]) -> String {
 			Dugum::Cizgi(p) => ('l', std::slice::from_ref(p)),
 			Dugum::Egri(p) => ('b', p),
 		};
-		if cikti.len() > 1 { cikti.push(' '); }
+		if !cikti.is_empty() { cikti.push(' '); }
 		if harf != onceki || harf == 'm' { cikti.push(harf); cikti.push(' '); }
 		onceki = harf;
-		cikti.push_str(&noktalar.iter().map(|p| format!("{} {}", sayi(p.0), sayi(p.1))).collect::<Vec<_>>().join(" "));
+		cikti.push_str(&noktalar.iter().map(|p| format!("{} {}", sayi(p.0 * carpan), sayi(p.1 * carpan))).collect::<Vec<_>>().join(" "));
 	}
-	cikti.push(')');
 	cikti
 }
 
@@ -88,6 +94,45 @@ pub(crate) fn ekle(yol: &mut Vec<Dugum>, p: Nokta, egrisel: bool) {
 	});
 }
 
+/// Her `Tasi` ile başlayan alt şeklin düğüm aralığı.
+fn alt_sekiller(yol: &[Dugum]) -> Vec<std::ops::Range<usize>> {
+	let baslar: Vec<usize> = (0..yol.len()).filter(|&i| matches!(yol[i], Dugum::Tasi(_))).collect();
+	let sonlar = baslar.iter().skip(1).copied().chain([yol.len()]);
+	baslar.iter().copied().zip(sonlar).map(|(bas, son)| bas..son).collect()
+}
+
+/// Alt şekillerin çizgilere açılmış hali; kapanış kenarı eklenmez.
+pub(crate) fn cizgiler(yol: &[Dugum]) -> Vec<Vec<Nokta>> {
+	alt_sekiller(yol).into_iter().map(|alt| {
+		let mut cizgi = vec![yol[alt.start].son()];
+		for &dugum in &yol[alt.start + 1..alt.end] {
+			let bas = cizgi[cizgi.len() - 1];
+			let adet = if matches!(dugum, Dugum::Egri(_)) { 32 } else { 1 };
+			cizgi.extend((1..=adet).map(|i| uzerinde(bas, dugum, f64::from(i) / f64::from(adet))));
+		}
+		cizgi
+	}).collect()
+}
+
+/// Çizilen şeklin sol üst ve sağ alt köşesi; denetim noktaları sayılmaz.
+pub(crate) fn kutu(yol: &[Dugum]) -> Option<(Nokta, Nokta)> {
+	cizgiler(yol).into_iter().flatten().fold(None, |kutu, p| Some(match kutu {
+		None => (p, p),
+		Some((a, b)) => ((p.0.min(a.0), p.1.min(a.1)), (p.0.max(b.0), p.1.max(b.1))),
+	}))
+}
+
+/// Bütün noktaları (denetim noktaları dahil) dönüştürür.
+pub(crate) fn cevir(yol: &mut [Dugum], f: impl Fn(Nokta) -> Nokta) {
+	for dugum in yol {
+		*dugum = match *dugum {
+			Dugum::Tasi(p) => Dugum::Tasi(f(p)),
+			Dugum::Cizgi(p) => Dugum::Cizgi(f(p)),
+			Dugum::Egri(p) => Dugum::Egri(p.map(&f)),
+		};
+	}
+}
+
 /// Parça üzerinde `t` konumu.
 fn uzerinde(bas: Nokta, dugum: Dugum, t: f64) -> Nokta {
 	match dugum {
@@ -101,7 +146,7 @@ fn uzerinde(bas: Nokta, dugum: Dugum, t: f64) -> Nokta {
 }
 
 /// `p`ye en yakın parça: (düğüm sırası, parça üzerindeki konum 0..1, uzaklık).
-/// Kapanış kenarının sırası `yol.len()` olur.
+/// Kapanış kenarının sırası, alt şeklin bittiği yerdir (sonraki `Tasi` ya da `yol.len()`).
 pub(crate) fn en_yakin(yol: &[Dugum], p: Nokta) -> Option<(usize, f64, f64)> {
 	let uzaklik = |q: Nokta| (q.0 - p.0).hypot(q.1 - p.1);
 	let mut en: Option<(usize, f64, f64)> = None;
@@ -115,8 +160,9 @@ pub(crate) fn en_yakin(yol: &[Dugum], p: Nokta) -> Option<(usize, f64, f64)> {
 	for (i, cift) in yol.windows(2).enumerate() {
 		if !matches!(cift[1], Dugum::Tasi(_)) { bak(i + 1, cift[0].son(), cift[1]); }
 	}
-	let kapanis = yol.iter().rposition(|d| matches!(d, Dugum::Tasi(_))).map(|i| yol[i].son());
-	if let (Some(bas), Some(son), true) = (kapanis, yol.last(), yol.len() > 2) { bak(yol.len(), son.son(), Dugum::Cizgi(bas)); }
+	for alt in alt_sekiller(yol) {
+		if alt.len() > 2 { bak(alt.end, yol[alt.end - 1].son(), Dugum::Cizgi(yol[alt.start].son())); }
+	}
 	en
 }
 
@@ -124,13 +170,12 @@ pub(crate) fn en_yakin(yol: &[Dugum], p: Nokta) -> Option<(usize, f64, f64)> {
 pub(crate) fn araya_ekle(yol: &mut Vec<Dugum>, sira: usize, t: f64) {
 	if sira == 0 || sira > yol.len() { return; }
 	let bas = yol[sira - 1].son();
-	if sira == yol.len() {
-		let Some(ilk) = yol.iter().rev().find_map(|d| match d { Dugum::Tasi(p) => Some(*p), _ => None }) else { return };
-		yol.push(Dugum::Cizgi(ucte(bas, ilk, t)));
-		return;
-	}
-	match yol[sira] {
-		Dugum::Tasi(_) => {}
+	match yol.get(sira).copied().unwrap_or(Dugum::Tasi(bas)) {
+		// Kapanış kenarı: alt şeklin sonuna yeni nokta.
+		Dugum::Tasi(_) => {
+			let Some(ilk) = yol[..sira].iter().rev().find_map(|d| match d { Dugum::Tasi(p) => Some(*p), _ => None }) else { return };
+			yol.insert(sira, Dugum::Cizgi(ucte(bas, ilk, t)));
+		}
 		dugum @ Dugum::Cizgi(_) => yol.insert(sira, Dugum::Cizgi(uzerinde(bas, dugum, t))),
 		Dugum::Egri([a, b, c]) => {
 			let (ab, orta, bc) = (ucte(bas, a, t), ucte(a, b, t), ucte(b, c, t));
@@ -143,7 +188,7 @@ pub(crate) fn araya_ekle(yol: &mut Vec<Dugum>, sira: usize, t: f64) {
 
 /// Düz parçayı eğriye, eğriyi düz parçaya çevirir.
 pub(crate) fn donustur(yol: &mut Vec<Dugum>, sira: usize) {
-	if sira == yol.len() {
+	if sira > 0 && yol.get(sira).is_none_or(|d| matches!(d, Dugum::Tasi(_))) {
 		// Kapanış kenarı önce gerçek bir parça olur.
 		araya_ekle(yol, sira, 1.0);
 	}
@@ -238,6 +283,39 @@ mod tests {
 		assert_eq!(sira, 3);
 		donustur(&mut yol, sira);
 		assert!(matches!(yol[3], Dugum::Egri(p) if p[2] == (10.0, 0.0)));
+	}
+
+	#[test]
+	fn cizim_olcegi_korunur() {
+		let yol = cizim_coz("m 0 0 l 80 0 80 40 b 60 40 20 40 0 40", 8.0).unwrap();
+		assert_eq!(kutu(&yol), Some(((0.0, 0.0), (10.0, 5.0))));
+		assert_eq!(cizim_yaz(&yol, 8.0), "m 0 0 l 80 0 80 40 b 60 40 20 40 0 40");
+		assert_eq!(cizim_coz("m 0 0 s 1 1 2 2 3 3", 1.0), None);
+		assert_eq!((cizim_coz("", 1.0), kutu(&[])), (None, None));
+	}
+
+	#[test]
+	fn her_seklin_kapanis_kenari_secilir() {
+		let cift = "m 0 0 l 10 0 10 10 m 50 0 l 60 0 60 10";
+		let mut yol = cizim_coz(cift, 1.0).unwrap();
+		let (sira, t, _) = en_yakin(&yol, (5.0, 5.0)).unwrap();
+		assert_eq!((sira, t), (3, 0.5));
+		araya_ekle(&mut yol, sira, t);
+		assert_eq!(cizim_yaz(&yol, 1.0), "m 0 0 l 10 0 10 10 5 5 m 50 0 l 60 0 60 10");
+		let mut yol = cizim_coz(cift, 1.0).unwrap();
+		donustur(&mut yol, 3);
+		assert!(matches!(yol[3], Dugum::Egri(p) if p[2] == (0.0, 0.0)));
+		assert_eq!((yol.len(), en_yakin(&yol, (55.0, 5.0)).unwrap().0), (7, 7));
+	}
+
+	#[test]
+	fn sekil_topluca_donusur() {
+		let mut yol = cizim_coz("m 0 0 b 0 10 10 10 10 0", 1.0).unwrap();
+		// Eğrinin tepesi denetim noktalarına değil, çizilen yere göredir.
+		assert_eq!(kutu(&yol), Some(((0.0, 0.0), (10.0, 7.5))));
+		cevir(&mut yol, |p| (p.0 * 2.0 + 1.0, -p.1));
+		assert_eq!(cizim_yaz(&yol, 1.0), "m 1 0 b 1 -10 21 -10 21 0");
+		assert_eq!(cizgiler(&yol)[0].len(), 33);
 	}
 
 	#[test]
