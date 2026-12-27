@@ -518,7 +518,7 @@ impl VideoSection {
 		if etiketli {
 			ui.label("Video ölçeği");
 		}
-		egui::ComboBox::from_id_salt("video-zoom")
+		egui::ComboBox::from_id_salt("video-zoom").width(84.0)
 			.selected_text(self.olcek_yuzdesi.map_or_else(|| "Sığdır".into(), |percent| format!("%{percent}")))
 			.show_ui(ui, |choices| {
 				choices.selectable_value(&mut self.olcek_yuzdesi, None, "Sığdır");
@@ -531,7 +531,7 @@ impl VideoSection {
 		if etiketli {
 			ui.label("En-boy oranı");
 		}
-		egui::ComboBox::from_id_salt("video-aspect")
+		egui::ComboBox::from_id_salt("video-aspect").width(84.0)
 			.selected_text(self.preview_ratio.map_or_else(|| "Kaynak".into(), |ratio| format!("{ratio:.2}:1")))
 			.show_ui(ui, |choices| {
 				choices.selectable_value(&mut self.preview_ratio, None, "Kaynak");
@@ -2221,6 +2221,19 @@ fn system_appearance() -> [u32; 5] {
 /// Tek satırlık metin alanını görünür kenarlıkla çizer (Aegisub'daki gibi).
 /// Varsayılan egui alanı koyu temada zeminle aynı renkte olduğundan
 /// kenarlıksız hâli neredeyse görünmezdi.
+/// "0:00:00.00" için tek aralıklı saat alanı genişliği (iç boşluk hariç).
+const SAAT_GEN: f32 = 104.0;
+
+/// Sarılan satırda birlikte kalması gereken grubun önünde çağrılır: grup
+/// kalan yere sığmıyorsa yeni satır, grubun ortasında değil başında açılır.
+fn grup_sigdir(ui: &mut egui::Ui, genislik: f32) {
+	if ui.available_size_before_wrap().x < genislik {
+		ui.end_row();
+		// Yoksa ilk öğe, ardından gelen yüksek kutulara göre ortalanmaz.
+		ui.set_row_height(ui.spacing().interact_size.y);
+	}
+}
+
 fn cerceveli_alan(ui: &mut egui::Ui, alan: TextEdit<'_>) -> egui::Response {
 	let kenar = ui.visuals().widgets.noninteractive.bg_stroke;
 	egui::Frame::new()
@@ -6398,6 +6411,7 @@ impl GridApp {
 			if alta {
 				// Aegisub zaman alanı: "h:mm:ss.mmm - kare" (kare 0'dan başlar).
 				let ms = i64::from(v.kare_zamani(v.frame));
+				if !compact { grup_sigdir(su, 380.0); }
 				su.add(egui::Label::new(RichText::new(format!("{}{} - {}", ms_ass(ms), ms % 10, v.frame)).monospace()).extend());
 				if !compact {
 					v.olcek_secimi(su, false);
@@ -8811,7 +8825,7 @@ impl GridApp {
 					yazi.push(Yazi::Yorum(i, yorum));
 				}
 				// Preserve layers already stored in the ASS file.
-				h.label(RichText::new("katman").weak());
+				h.label(RichText::new("Katman").weak());
 				if h
 					.add(
 						egui::DragValue::new(&mut katman)
@@ -8827,9 +8841,10 @@ impl GridApp {
 				let ms = ass_ms(&son).unwrap_or(0);
 				let sure = (ms - mb).max(0);
 				let (harf, cps) = Self::karakter_ozeti(&metin, sure);
-				h.label(RichText::new(format!("süre {sure} ms")).weak());
-				h.label(RichText::new(format!("karakter {harf}")).weak());
-				h.label(RichText::new(format!("CPS {cps:.1}")).weak());
+				if !fluent { h.label(RichText::new(format!("süre {sure} ms")).weak()); }
+				h.label(RichText::new(format!("Karakter {harf}")).weak());
+				let cps_metni = RichText::new(format!("CPS {cps:.1}"));
+				h.label(match Self::cps_rengi(h, cps) { Some(renk) => cps_metni.color(renk), None => cps_metni.weak() });
 			});
 			ev.horizontal_wrapped(|h| {
 				// Stil seçici — çekirdek stilleri; boş stil listesine
@@ -8848,8 +8863,11 @@ impl GridApp {
 							}
 						}
 					});
-				h.label(RichText::new("oyuncu").weak());
-				let w_oy = if mobil { h.available_width() * 0.5 } else { 110.0 };
+				// Oyuncu ve efekt satırın kalanını paylaşır.
+				if !mobil { grup_sigdir(h, 300.0); }
+				let kalan = ((h.available_size_before_wrap().x - 130.0) * 0.5).clamp(60.0, 260.0);
+				h.label(RichText::new("Oyuncu").weak());
+				let w_oy = if mobil { h.available_width() * 0.5 } else { kalan };
 				if TextEdit::singleline(&mut oyuncu)
 					.desired_width(w_oy)
 					.show(h)
@@ -8859,9 +8877,9 @@ impl GridApp {
 					let v = oyuncu.clone();
 					yazi.push(Yazi::OyuncuVal(i, v));
 				}
-				h.label(RichText::new("etki").weak());
+				h.label(RichText::new("Efekt").weak());
 				if TextEdit::singleline(&mut etki)
-					.desired_width(88.0)
+					.desired_width(if mobil { 88.0 } else { kalan })
 					.show(h)
 					.response
 					.changed()
@@ -8870,9 +8888,9 @@ impl GridApp {
 				}
 			});
 			ev.horizontal_wrapped(|h| {
-				h.label(RichText::new("başlangıç").weak());
+				h.label(RichText::new("Başlangıç").weak());
 				if TextEdit::singleline(&mut bas)
-					.desired_width(if mobil { 110.0 } else { 88.0 })
+					.desired_width(SAAT_GEN)
 					.font(egui::TextStyle::Monospace)
 					.show(h)
 					.response
@@ -8883,9 +8901,10 @@ impl GridApp {
 						Err(e) => hatalar.push(e),
 					}
 				}
-				h.label(RichText::new("bitiş").weak());
+				grup_sigdir(h, SAAT_GEN + 60.0);
+				h.label(RichText::new("Bitiş").weak());
 				if TextEdit::singleline(&mut son)
-					.desired_width(if mobil { 110.0 } else { 88.0 })
+					.desired_width(SAAT_GEN)
 					.font(egui::TextStyle::Monospace)
 					.show(h)
 					.response
@@ -8894,6 +8913,24 @@ impl GridApp {
 					match ass_ms(&son) {
 						Ok(v) => yazi.push(Yazi::SonVal(i, v)),
 						Err(e) => hatalar.push(e),
+					}
+				}
+				if fluent {
+					let ms_bas = ass_ms(&sat.bas).unwrap_or(0);
+					let mut sure_metni = ms_ass((ass_ms(&sat.son).unwrap_or(0) - ms_bas).max(0));
+					grup_sigdir(h, SAAT_GEN + 60.0);
+					h.label(RichText::new("Süre").weak());
+					if TextEdit::singleline(&mut sure_metni)
+						.desired_width(SAAT_GEN)
+						.font(egui::TextStyle::Monospace)
+						.show(h)
+						.response
+						.changed()
+					{
+						match ass_ms(&sure_metni) {
+							Ok(v) => yazi.push(Yazi::SonVal(i, ms_bas + v)),
+							Err(e) => hatalar.push(e),
+						}
 					}
 				}
 			});
@@ -8905,12 +8942,17 @@ impl GridApp {
 				if fluent { ev.label(RichText::new("Çeviri").strong().color(ev.visuals().text_color())); }
 				// P6.2: düzen kutusu SABİT bant — uzun metin iç-alanda kayar
 				// (aegisub edit-pane kuralı; pencere kaydırması yok)
+				// Fluent'te kutu, altındaki iki satıra yer bırakıp kalan yüksekliği doldurur.
+				let satir_yuk = ev.text_style_height(&egui::TextStyle::Body).max(1.0);
+				let alt_satirlar = 2.0 * (ev.spacing().interact_size.y + ev.spacing().item_spacing.y) + 8.0;
+				let yuk = if fluent { (ev.clip_rect().bottom() - ev.cursor().min.y - alt_satirlar).max(54.0) } else { 80.0 };
+				let satirlar = if fluent { (((yuk - 6.0) / satir_yuk).floor() as usize).max(2) } else { 2 };
 				egui::ScrollArea::vertical()
-					.max_height(80.0)
+					.max_height(yuk)
 					.auto_shrink([false, true])
 					.show(ev, |se| {
-						let genislik = se.available_width().min(620.0);
-						metin_duzenle(se, &mut metin, i, |kutu| kutu.desired_width(genislik).desired_rows(2))
+						let genislik = if fluent { se.available_width() } else { se.available_width().min(620.0) };
+						metin_duzenle(se, &mut metin, i, |kutu| kutu.desired_width(genislik).desired_rows(satirlar))
 					})
 					.inner
 			};
@@ -9069,8 +9111,6 @@ impl GridApp {
 			{
 				yazi.push(Yazi::KatmanVal(i, katman));
 			}
-			// 10 karakterlik tek aralıklı saat dizgesi + iç boşluk için yeterli genişlik.
-			const SAAT_GEN: f32 = 104.0;
 			if cerceveli_alan(h, TextEdit::singleline(&mut bas)
 				.desired_width(SAAT_GEN)
 				.font(egui::TextStyle::Monospace))
