@@ -229,28 +229,28 @@ pub(crate) const KOMUTLAR: &[Komut] = &[
 	k("video/pan_reset", "Videoyu ortala", "Video", V, &[], |a, _| a.ek.video_ortala = true),
 	k("video/show_overscan", "Güvenli alan maskesi", "Video", Her, &[], |a, _| a.ayar_cevir("Video/Overscan Mask", "Güvenli alan maskesi")),
 	k("video/tool/cross", "Artı imleç (çift tık konumlar)", "Video|Görsel araçlar", V, &[], |a, _| a.arti_sec()),
-	k("video/tool/drag", "Taşı", "Video|Görsel araçlar", V, &[], |a, c| a.gorsel_arac(c, Arac::Tasi)),
-	k("video/tool/scale", "Ölçekle", "Video|Görsel araçlar", V, &[], |a, c| a.gorsel_arac(c, Arac::Olcek)),
-	k("video/tool/rotate/z", "Z ekseninde döndür", "Video|Görsel araçlar", V, &[], |a, c| a.gorsel_arac(c, Arac::ZDondur)),
-	k("video/tool/rotate/xy", "XY ekseninde döndür", "Video|Görsel araçlar", V, &[], |a, c| a.gorsel_arac(c, Arac::XY)),
-	k("video/tool/perspective", "Perspektif", "Video|Görsel araçlar", V, &[], |a, c| a.gorsel_arac(c, Arac::Perspektif)),
-	k("video/tool/perspective/plane", "Dış düzlem", "Video|Perspektif kipi", V, &[], |a, c| a.perspektif_kipi(c, PerspektifKip::Dis)),
-	k("video/tool/perspective/lock_outer", "Dışı kilitle", "Video|Perspektif kipi", V, &[], |a, c| a.perspektif_kipi(c, PerspektifKip::Kilit)),
-	k("video/tool/perspective/grid", "3B ızgara", "Video|Perspektif kipi", V, &[], |a, c| a.perspektif_kipi(c, PerspektifKip::Izgara)),
-	k("video/tool/perspective/orgmode/center", "\\org ortada", "Video|Perspektif kipi", V, &[], |a, c| a.perspektif_kipi(c, PerspektifKip::Merkez(0))),
-	k("video/tool/perspective/orgmode/nofax", "\\fax'sız \\org", "Video|Perspektif kipi", V, &[], |a, c| a.perspektif_kipi(c, PerspektifKip::Merkez(1))),
-	k("video/tool/perspective/orgmode/keep", "\\org'u koru", "Video|Perspektif kipi", V, &[], |a, c| a.perspektif_kipi(c, PerspektifKip::Merkez(2))),
-	k("video/tool/perspective/orgmode/cycle", "Sonraki \\org kipi", "Video|Perspektif kipi", V, &[], |a, c| a.perspektif_kipi(c, PerspektifKip::Sonraki)),
-	k("video/tool/clip", "Dikdörtgen kırpma", "Video|Görsel araçlar", V, &[], |a, c| a.gorsel_arac(c, Arac::Clip)),
-	k("video/tool/vector_clip", "Vektör kırpma", "Video|Görsel araçlar", V, &[], |a, c| a.gorsel_arac(c, Arac::Vektor)),
-	k("video/tool/vclip/drag", "Noktaları sürükle", "Video|Vektör kırpma kipi", V, &[], |a, c| a.vektor_kipi_sec(c, VektorKip::Surukle)),
-	k("video/tool/vclip/line", "Çizgi ekle", "Video|Vektör kırpma kipi", V, &[], |a, c| a.vektor_kipi_sec(c, VektorKip::Cizgi)),
-	k("video/tool/vclip/bicubic", "Eğri ekle", "Video|Vektör kırpma kipi", V, &[], |a, c| a.vektor_kipi_sec(c, VektorKip::Egri)),
-	k("video/tool/vclip/convert", "Çizgi / eğri dönüştür", "Video|Vektör kırpma kipi", V, &[], |a, c| a.vektor_kipi_sec(c, VektorKip::Donustur)),
-	k("video/tool/vclip/insert", "Nokta ekle", "Video|Vektör kırpma kipi", V, &[], |a, c| a.vektor_kipi_sec(c, VektorKip::Ekle)),
-	k("video/tool/vclip/remove", "Nokta sil", "Video|Vektör kırpma kipi", V, &[], |a, c| a.vektor_kipi_sec(c, VektorKip::Sil)),
-	k("video/tool/vclip/freehand", "Serbest çizim", "Video|Vektör kırpma kipi", V, &[], |a, c| a.vektor_kipi_sec(c, VektorKip::Serbest)),
-	k("video/tool/vclip/freehand_smooth", "Yumuşak serbest çizim", "Video|Vektör kırpma kipi", V, &[], |a, c| a.vektor_kipi_sec(c, VektorKip::SerbestYumusak)),
+	k("video/tool/drag", "Taşı", "Video|Görsel araçlar", V, &[], |a, _| a.gorsel_arac(Arac::Tasi)),
+	k("video/tool/scale", "Ölçekle", "Video|Görsel araçlar", V, &[], |a, _| a.gorsel_arac(Arac::Olcek)),
+	k("video/tool/rotate/z", "Z ekseninde döndür", "Video|Görsel araçlar", V, &[], |a, _| a.gorsel_arac(Arac::ZDondur)),
+	k("video/tool/rotate/xy", "XY ekseninde döndür", "Video|Görsel araçlar", V, &[], |a, _| a.gorsel_arac(Arac::XY)),
+	k("video/tool/perspective", "Perspektif", "Video|Görsel araçlar", V, &[], |a, _| a.gorsel_arac(Arac::Perspektif)),
+	k("video/tool/perspective/plane", "Dış düzlem", "Video|Perspektif kipi", V, &[], |a, _| a.perspektif_kipi(PerspektifKip::Dis)),
+	k("video/tool/perspective/lock_outer", "Dışı kilitle", "Video|Perspektif kipi", V, &[], |a, _| a.perspektif_kipi(PerspektifKip::Kilit)),
+	k("video/tool/perspective/grid", "3B ızgara", "Video|Perspektif kipi", V, &[], |a, _| a.perspektif_kipi(PerspektifKip::Izgara)),
+	k("video/tool/perspective/orgmode/center", "\\org ortada", "Video|Perspektif kipi", V, &[], |a, _| a.perspektif_kipi(PerspektifKip::Merkez(0))),
+	k("video/tool/perspective/orgmode/nofax", "\\fax'sız \\org", "Video|Perspektif kipi", V, &[], |a, _| a.perspektif_kipi(PerspektifKip::Merkez(1))),
+	k("video/tool/perspective/orgmode/keep", "\\org'u koru", "Video|Perspektif kipi", V, &[], |a, _| a.perspektif_kipi(PerspektifKip::Merkez(2))),
+	k("video/tool/perspective/orgmode/cycle", "Sonraki \\org kipi", "Video|Perspektif kipi", V, &[], |a, _| a.perspektif_kipi(PerspektifKip::Sonraki)),
+	k("video/tool/clip", "Dikdörtgen kırpma", "Video|Görsel araçlar", V, &[], |a, _| a.gorsel_arac(Arac::Clip)),
+	k("video/tool/vector_clip", "Vektör kırpma", "Video|Görsel araçlar", V, &[], |a, _| a.gorsel_arac(Arac::Vektor)),
+	k("video/tool/vclip/drag", "Noktaları sürükle", "Video|Vektör kırpma kipi", V, &[], |a, _| a.vektor_kipi_sec(VektorKip::Surukle)),
+	k("video/tool/vclip/line", "Çizgi ekle", "Video|Vektör kırpma kipi", V, &[], |a, _| a.vektor_kipi_sec(VektorKip::Cizgi)),
+	k("video/tool/vclip/bicubic", "Eğri ekle", "Video|Vektör kırpma kipi", V, &[], |a, _| a.vektor_kipi_sec(VektorKip::Egri)),
+	k("video/tool/vclip/convert", "Çizgi / eğri dönüştür", "Video|Vektör kırpma kipi", V, &[], |a, _| a.vektor_kipi_sec(VektorKip::Donustur)),
+	k("video/tool/vclip/insert", "Nokta ekle", "Video|Vektör kırpma kipi", V, &[], |a, _| a.vektor_kipi_sec(VektorKip::Ekle)),
+	k("video/tool/vclip/remove", "Nokta sil", "Video|Vektör kırpma kipi", V, &[], |a, _| a.vektor_kipi_sec(VektorKip::Sil)),
+	k("video/tool/vclip/freehand", "Serbest çizim", "Video|Vektör kırpma kipi", V, &[], |a, _| a.vektor_kipi_sec(VektorKip::Serbest)),
+	k("video/tool/vclip/freehand_smooth", "Yumuşak serbest çizim", "Video|Vektör kırpma kipi", V, &[], |a, _| a.vektor_kipi_sec(VektorKip::SerbestYumusak)),
 	k("timecode/open", "Timecode aç…", "Video|Zaman dosyaları", V, &[], |a, _| a.tarayici_ac(SecimTur::Timecodes)),
 	k("timecode/save", "Timecode kaydet…", "Video|Zaman dosyaları", V, &[], |a, _| a.zaman_dosyasi_kaydet(true)),
 	k("timecode/close", "Timecode kapat", "Video|Zaman dosyaları", V, &[], |a, _| a.zaman_dosyasi_kapat(true)),
@@ -1180,11 +1180,8 @@ impl GridApp {
 		let Some(video) = self.video.as_mut() else { return };
 		let hedef = kare.clamp(0, (video.kareler - 1).max(0));
 		if hedef == video.frame { return; }
-		let onceki = std::mem::replace(&mut video.frame, hedef);
-		if let Err(hata) = video.cizim_cek(ctx) {
-			video.frame = onceki;
-			self.note = format!("Kare çözülemedi: {hata}");
-		}
+		video.frame = hedef;
+		ctx.request_repaint();
 	}
 
 	fn kare_adimla(&mut self, ctx: &egui::Context, adim: i32) {
@@ -1269,9 +1266,9 @@ impl GridApp {
 		if let Some(video) = self.video.as_mut() { video.preview_ratio = oran; }
 	}
 
-	pub(super) fn gorsel_arac(&mut self, ctx: &egui::Context, arac: Arac) {
+	pub(super) fn gorsel_arac(&mut self, arac: Arac) {
 		let Some(i) = self.secili else { self.note = "Önce bir satır seç".into(); return };
-		if self.typeset.is_none() { self.typeset_basla(ctx, i); }
+		if self.typeset.is_none() { self.typeset_basla(i); }
 		if let Some(typeset) = self.typeset.as_mut() { typeset.arac_sec(arac); }
 	}
 
@@ -1282,13 +1279,15 @@ impl GridApp {
 		let mut resim = if tur == KareTuru::YalnizAltyazi {
 			egui::ColorImage::filled([gen, yuk], Color32::TRANSPARENT)
 		} else {
-			bgra_to_image(&video_kare(video.handle, video.frame, gen, yuk)?, gen, yuk)
+			(*video.resim_al(video.frame)?).clone()
 		};
 		if let Some(h) = self.handle.filter(|_| tur != KareTuru::Ham) {
-			self.oniz_cek(ctx, h, gen, yuk, ms);
-			if let Some(hata) = &self.oniz.hata { return Err(hata.clone()); }
-			if self.oniz.etki > 0 {
-				for (piksel, ust) in resim.pixels.iter_mut().zip(self.oniz.tampon.as_chunks::<4>().0) {
+			if self.oniz_hazirla(ctx, h, gen, yuk, true).is_none() {
+				return Err(self.oniz.hata.clone().unwrap_or_else(|| "Altyazı önizlemesi açılamadı".into()));
+			}
+			let mut tampon = Vec::new();
+			if cozucu::altyazi_ciz(h, ms, gen, yuk, &mut tampon)? > 0 {
+				for (piksel, ust) in resim.pixels.iter_mut().zip(tampon.as_chunks::<4>().0) {
 					if ust[3] == 0 { continue; }
 					*piksel = piksel.blend(Color32::from_rgba_unmultiplied(ust[0], ust[1], ust[2], ust[3]));
 				}

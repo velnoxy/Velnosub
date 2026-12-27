@@ -193,8 +193,8 @@ pub(super) fn kip_cubugu(ui: &mut egui::Ui) -> Option<String> {
 
 impl GridApp {
 	/// Menü/kısayol: kipi değiştirir ve aracı açar.
-	pub(super) fn perspektif_kipi(&mut self, ctx: &egui::Context, kip: PerspektifKip) {
-		self.gorsel_arac(ctx, Arac::Perspektif);
+	pub(super) fn perspektif_kipi(&mut self, kip: PerspektifKip) {
+		self.gorsel_arac(Arac::Perspektif);
 		if self.typeset.is_none() { return; }
 		let (ad, etiket) = match kip {
 			PerspektifKip::Dis => (DIS, "Dış düzlem"),

@@ -109,6 +109,7 @@ mod gorsel;
 mod izgara;
 pub(crate) mod komutlar;
 mod pencereler;
+mod cozucu;
 mod paneller;
 mod perspektif;
 
@@ -182,7 +183,8 @@ extern "C" {
 	/// Sistem yazı tipi dizinini arka planda doldurur (toplayıcı ilk açılışta beklemesin).
 	fn velnosub_abi_fonts_prewarm() -> c_int;
 	fn velnosub_abi_attach_font(h: c_int, filename: *const c_char) -> c_int;
-	fn velnosub_abi_close(h: c_int);
+	#[link_name = "velnosub_abi_close"]
+	fn kilitsiz_close(h: c_int);
 	fn velnosub_abi_last_error() -> *const c_char;
 	fn velnosub_ui_open_video(
 		path: *const c_char, cancel: extern "C" fn(*const std::ffi::c_void) -> c_int,
@@ -204,14 +206,17 @@ extern "C" {
 	/// Süren video dizinlemesinin ilerlemesi, binde (0..1000); bilinmiyorsa -1.
 	fn velnosub_abi_video_progress(reset: c_int) -> c_int;
 	// P4.6 dilim 1 ABI: libass önizleme (C özneli; alfa deposit dilim 2)
-	fn velnosub_abi_render_open(
+	#[link_name = "velnosub_abi_render_open"]
+	fn kilitsiz_render_open(
 		h: c_int, gen: c_int, yuk: c_int,
 		yol_font: *const c_char, aile_font: *const c_char,
 	) -> c_int;
-	fn velnosub_abi_render_frame(
+	#[link_name = "velnosub_abi_render_frame"]
+	fn kilitsiz_render_frame(
 		h: c_int, ms: c_int, buf: *mut u8, buflen: c_int,
 	) -> c_int;
-	fn velnosub_abi_render_close(h: c_int) -> c_int;
+	#[link_name = "velnosub_abi_render_close"]
+	fn kilitsiz_render_close(h: c_int) -> c_int;
 	// P8: typesetting — ASS koordinat boyu + yalnız seçili satır render'ı
 	fn velnosub_abi_script_size(
 		h: c_int, out_w: *mut c_int, out_h: *mut c_int,
@@ -223,11 +228,8 @@ extern "C" {
 	fn velnosub_abi_catalog_import(h: c_int, path: *const c_char) -> c_int;
 	fn velnosub_abi_kanji_match(h: c_int, row: c_int, offset: c_int, destination: *const c_char,
 		source_length: *mut c_int, destination_length: *mut c_int) -> c_int;
-	#[allow(dead_code)]
-	fn velnosub_abi_render_line(
-		h: c_int, idx: c_int, ms: c_int, buf: *mut u8, buflen: c_int,
-	) -> c_int;
-	fn velnosub_abi_render_line_metin(
+	#[link_name = "velnosub_abi_render_line_metin"]
+	fn kilitsiz_render_line_metin(
 		h: c_int, idx: c_int, metin: *const c_char, ms: c_int,
 		buf: *mut u8, buflen: c_int,
 	) -> c_int;
@@ -490,6 +492,41 @@ fn video_geom(h: c_int) -> Result<(usize, usize, f64, i32), String> {
 }
 
 /// P4.3: BGRA kareyi tampona al (tampon-büyütmeli).
+/// Çekirdeğin belge tablosu kilitsizdir; uygulamada yalnız arayüz kullanır,
+/// paralel koşan testler ise belge açmadan önce bu sırayı alır.
+#[cfg(test)]
+fn belge_sirasi() -> std::sync::MutexGuard<'static, ()> {
+	static SIRA: std::sync::Mutex<()> = std::sync::Mutex::new(());
+	SIRA.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// libass durumu iş parçacıkları arasında paylaşılamaz: arka plan çözücüsü ile
+/// arayüz bu fonksiyonları sırayla kullanır.
+fn ass_kilidi() -> std::sync::MutexGuard<'static, ()> {
+	static KILIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+	KILIT.lock().unwrap_or_else(|e| e.into_inner())
+}
+unsafe fn velnosub_abi_render_open(h: c_int, gen: c_int, yuk: c_int, yol_font: *const c_char, aile_font: *const c_char) -> c_int {
+	let _kilit = ass_kilidi();
+	kilitsiz_render_open(h, gen, yuk, yol_font, aile_font)
+}
+unsafe fn velnosub_abi_render_frame(h: c_int, ms: c_int, buf: *mut u8, buflen: c_int) -> c_int {
+	let _kilit = ass_kilidi();
+	kilitsiz_render_frame(h, ms, buf, buflen)
+}
+unsafe fn velnosub_abi_render_close(h: c_int) -> c_int {
+	let _kilit = ass_kilidi();
+	kilitsiz_render_close(h)
+}
+unsafe fn velnosub_abi_render_line_metin(h: c_int, idx: c_int, metin: *const c_char, ms: c_int, buf: *mut u8, buflen: c_int) -> c_int {
+	let _kilit = ass_kilidi();
+	kilitsiz_render_line_metin(h, idx, metin, ms, buf, buflen)
+}
+unsafe fn velnosub_abi_close(h: c_int) {
+	let _kilit = ass_kilidi();
+	kilitsiz_close(h)
+}
+
 fn video_kare(handle: c_int, frame: c_int, width: usize, height: usize) -> Result<Vec<u8>, String> {
 	let len = width.checked_mul(height).and_then(|area| area.checked_mul(4))
 		.and_then(|length| c_int::try_from(length).ok())
@@ -508,7 +545,7 @@ fn video_kare(handle: c_int, frame: c_int, width: usize, height: usize) -> Resul
 fn bgra_to_image(d: &[u8], w: usize, hgt: usize) -> egui::ColorImage {
 	let mut pixels = Vec::with_capacity(w * hgt);
 	for p in d.as_chunks::<4>().0 {
-		pixels.push(egui::Color32::from_rgba_unmultiplied(p[2], p[1], p[0], 255));
+		pixels.push(egui::Color32::from_rgb(p[2], p[1], p[0]));
 	}
 	egui::ColorImage {
 		size: [w, hgt],
@@ -543,7 +580,7 @@ impl VideoSection {
 
 	/// Oynatmayı başlatır: saat sıfırlanır, ilk kare çizilir, ses hattı için örnek
 	/// ofseti ve adedi `ist`e yazılır (ses işi `self.video` bloğunun dışında yapılır).
-	fn oynatmayi_baslat(&mut self, ist: &mut VideoIstek, ctx: &egui::Context, bas_ms: i64, uzun_ms: i64) {
+	fn oynatmayi_baslat(&mut self, ist: &mut VideoIstek, bas_ms: i64, uzun_ms: i64) {
 		self.oynat = true;
 		self.son_tik = Some(std::time::Instant::now());
 		self.birim = 0.0;
@@ -557,14 +594,7 @@ impl VideoSection {
 		}
 		// ilk kare = başlangıcın karesi (senkron çapa)
 		let hedef = self.zamandaki_kare(bas_ms);
-		if hedef != self.frame {
-			self.frame = hedef;
-			let t0 = std::time::Instant::now();
-			if let Err(e) = self.cizim_cek(ctx) {
-				ist.v_hata = Some(e);
-			}
-			self.coz_ms = t0.elapsed().as_millis() as u32;
-		}
+		self.frame = hedef;
 		ist.oynat_istek = true;
 	}
 
@@ -635,24 +665,18 @@ impl VideoSection {
 				}
 			} else if dugme(ui, ikon::PLAY, "Geçerli kareden videonun sonuna kadar oynat", true, false) {
 				let (bas, uzun) = self.tam_oynatma_penceresi();
-				self.oynatmayi_baslat(ist, ui.ctx(), bas, uzun);
+				self.oynatmayi_baslat(ist, bas, uzun);
 			}
 			if dugme(ui, ikon::SATIR_CAL, "Satırı oynat", !self.oynat, false) {
 				let (bas, son) = (ist.oyn_d0, ist.oyn_son);
-				self.oynatmayi_baslat(ist, ui.ctx(), bas, son - bas);
+				self.oynatmayi_baslat(ist, bas, son - bas);
 			}
 			if dugme(ui, ikon::SAG, "Sonraki kare", self.frame + 1 < self.kareler, false) { hedef = Some(self.frame + 1); }
 			if dugme(ui, ikon::SONA, "Sonraki ana kare", sonraki.is_some(), false) { hedef = sonraki; }
 			if dugme(ui, ikon::BAGLI, "Seçilen satıra otomatik git", true, ayarlar::acik("Video/Subtitle Sync")) {
 				if let Err(hata) = ayarlar::cevir("Video/Subtitle Sync") { ist.v_hata = Some(hata); }
 			}
-			if let Some(kare) = hedef {
-				let eski = std::mem::replace(&mut self.frame, kare);
-				if let Err(hata) = self.cizim_cek(ui.ctx()) {
-					self.frame = eski;
-					ist.v_hata = Some(hata);
-				}
-			}
+			if let Some(kare) = hedef { self.frame = kare; }
 			ui.spacing_mut().item_spacing.x = aralik;
 			// "h:mm:ss.mmm - kare"; ana karedeyken Aegisub gibi zemini boyanır.
 			let ms = i64::from(self.kare_zamani(self.frame));
@@ -673,9 +697,6 @@ impl VideoSection {
 	}
 
 	fn oynatma_adimi(&mut self, ui: &egui::Ui, ist: &mut VideoIstek) {
-		// P6.4: oynatma tick — fps-timer; kare başına bir decode; cihaz
-		// yeterli hızda değilse adım kendiliğinden yavaşlar (gerçek
-		// senkron yok: kare süresine göre ilerletme)
 		// P7.1: aegisub player — master saat duvar; birim = ms bekçisi;
 		// kare = (satir_bas + ms)·fps/1000; satır bitince otomatik dur
 		if self.oynat {
@@ -689,28 +710,17 @@ impl VideoSection {
 			self.birim += dsms;
 			let hedef_ms = self.satir_bas as f64 + self.birim as f64;
 			let hedef = self.zamandaki_kare(hedef_ms as i64);
-			if hedef != self.frame {
-				self.frame = hedef;
-				// P6.5: kare-decode süresi ölçüyü — cihaz-hızı kanıtı
-				let t0 = std::time::Instant::now();
-				if let Err(e) = self.cizim_cek(ui.ctx()) {
-					ist.v_hata = Some(e);
-				}
-				self.coz_ms = t0.elapsed().as_millis() as u32;
-			}
+			self.frame = hedef;
 			if self.satir_uzun > 0 && self.birim >= self.satir_uzun as f32 {
 				// satır sonu — aegisub kuralı: otomatik dur (ses kesilir)
 				self.oynat = false;
 				self.son_tik = None;
 				ist.dur_istek = true;
 			} else {
-				let tık = if self.fps > 0.5 { 1.0 / self.fps } else { 0.125 };
-				ui.ctx()
-					.request_repaint_after(
-						std::time::Duration::from_secs_f64(
-							tık.clamp(0.033, 0.25),
-						),
-					);
+				// Bir sonraki kare başladığında uyan; sabit aralık kare atlatırdı.
+				let kalan = f64::from(self.kare_zamani(self.frame + 1)) - hedef_ms;
+				let kalan = if kalan > 0.0 { kalan.clamp(1.0, 250.0) } else { 33.0 };
+				ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(kalan / 1000.0));
 			}
 		}
 	}
@@ -730,20 +740,54 @@ impl VideoSection {
 		if ms.abs_diff(a) <= ms.abs_diff(b) { a } else { b }
 	}
 
-	/// Karesi doku olarak ekle (her kare değişiminde çağırır).
-	fn cizim_cek(&mut self, ctx: &egui::Context) -> Result<(), String> {
-		let d = video_kare(self.handle, self.frame, self.w, self.hgt)?;
-		if d.len() != self.w * self.hgt * 4 {
-			return Err(format!(
-				"kare uzunluğu uymadı: beklenen {}, gelen {}",
-				self.w * self.hgt * 4,
-				d.len()
-			));
+	/// Geçerli kareyi ve altyazısını arka planda ister; değişiklik yoksa iş yapmaz.
+	fn iste(&mut self, alt: Option<cozucu::AltIstek>) {
+		let istek = cozucu::Istek { kare: self.frame, onde: self.oynat, alt };
+		if self.istenen != Some(istek) {
+			self.istenen = Some(istek);
+			self.cozucu.iste(istek);
 		}
-		let img = bgra_to_image(&d, self.w, self.hgt);
-		let ad = format!("vvideo_f{}_{}", self.frame, self.kareler);
-		self.dok = Some(ctx.load_texture(&ad, img, egui::TextureOptions::default()));
-		Ok(())
+	}
+
+	/// Hazır kareleri dokulara koyar; altyazı ve kare hatalarını döndürür.
+	fn sonuclari_al(&mut self, ctx: &egui::Context, nesil: Option<u64>) -> (Option<Result<(), String>>, Option<String>) {
+		let (mut alt_durumu, mut kare_hatasi) = (None, None);
+		// Aynı anda birden çok sonuç birikmişse yalnız sonuncusu ekran kartına gider.
+		let (mut resim, mut katman) = (None, None);
+		while let Some(sonuc) = self.cozucu.al() {
+			self.coz_ms = sonuc.sure_ms;
+			match sonuc.resim {
+				Some(Ok(yeni)) => resim = Some((sonuc.kare, yeni)),
+				Some(Err(hata)) => kare_hatasi = Some(hata),
+				None => {}
+			}
+			match sonuc.alt {
+				Some((_, Ok(yeni))) => { katman = Some(yeni); alt_durumu = Some(Ok(())); }
+				// Kapanmış önizlemeden kalan hata gösterilmez.
+				Some((istek, Err(hata))) if Some(istek.nesil) == nesil => { katman = Some(None); alt_durumu = Some(Err(hata)); }
+				_ => {}
+			}
+		}
+		if let Some((kare, resim)) = resim {
+			self.dok.set(resim.clone(), egui::TextureOptions::default());
+			self.resim = Some((kare, resim));
+		}
+		if let Some(katman) = katman {
+			self.alt = katman.map(|katman| {
+				let doku = match self.alt.take() {
+					Some((mut doku, _)) => { doku.set(katman.resim, egui::TextureOptions::default()); doku }
+					None => ctx.load_texture("altyazi-katmani", katman.resim, egui::TextureOptions::default()),
+				};
+				(doku, katman.yer)
+			});
+		}
+		(alt_durumu, kare_hatasi)
+	}
+
+	/// Ekrandaki kare bellekten verilir; başkası hemen çözülür.
+	fn resim_al(&self, kare: i32) -> Result<std::sync::Arc<egui::ColorImage>, String> {
+		if let Some((_, resim)) = self.resim.as_ref().filter(|(hazir, _)| *hazir == kare) { return Ok(resim.clone()); }
+		video_kare(self.handle, kare, self.w, self.hgt).map(|bgra| bgra_to_image(&bgra, self.w, self.hgt).into())
 	}
 }
 
@@ -875,7 +919,13 @@ fn alt_tsv_okes() -> Vec<(i64, String, String)> {
 	external_keys: Option<Vec<i32>>,
 	frame: i32,
 	info: String,
-	dok: Option<egui::TextureHandle>,
+	cozucu: cozucu::Cozucu,
+	istenen: Option<cozucu::Istek>,
+	dok: egui::TextureHandle,
+	/// `dok`taki karenin numarası ve pikselleri.
+	resim: Option<(i32, std::sync::Arc<egui::ColorImage>)>,
+	/// Altyazı katmanı ve videodaki yeri (0..1).
+	alt: Option<(egui::TextureHandle, egui::Rect)>,
 	olcek_yuzdesi: Option<u16>,
 	preview_ratio: Option<f32>,
 	// P6.4: medya yolu iç altyazı seçici; akslar = (stream idx, codec, dil);
@@ -902,27 +952,16 @@ pub struct Oniz {
 	yuk: usize,
 	acik: bool,
 	denendi: bool,
-	son_ms: i32,
-	etki: i32,
-	tampon: Vec<u8>,
-	dok: Option<egui::TextureHandle>,
+	/// Her açılışta artar; eski içerikle çizilen katman böyle ayırt edilir.
+	nesil: u64,
+	/// Yazarken son değişikliğin anı; kısa bir duraklamada önizleme yenilenir.
+	eskidi: Option<std::time::Instant>,
 	hata: Option<String>,
 }
 
 impl Default for Oniz {
 	fn default() -> Self {
-		Self {
-			h: -1,
-			gen: 0,
-			yuk: 0,
-			acik: false,
-			denendi: false,
-			son_ms: -1,
-			etki: 0,
-			tampon: Vec::new(),
-			dok: None,
-			hata: None,
-		}
+		Self { h: -1, gen: 0, yuk: 0, acik: false, denendi: false, nesil: 0, eskidi: None, hata: None }
 	}
 }
 
@@ -1087,31 +1126,15 @@ fn ts_donusum(
 }
 
 /// Kare dokusunda alfa > 4 olan en küçük dikdörtgen (piksel).
-fn alfa_bbox(d: &[u8], gen: usize, yuk: usize) -> Option<egui::Rect> {
-	let mut minx = gen;
-	let mut miny = yuk;
-	let mut maxx = 0usize;
-	let mut maxy = 0usize;
-	let mut var = false;
-	for y in 0..yuk {
-		for x in 0..gen {
-			let a = d.get((y * gen + x) * 4 + 3).copied().unwrap_or(0);
-			if a > 4 {
-				var = true;
-				minx = minx.min(x);
-				miny = miny.min(y);
-				maxx = maxx.max(x);
-				maxy = maxy.max(y);
-			}
-		}
+fn alfa_bbox(d: &[u8], gen: usize, yuk: usize, esik: u8) -> Option<egui::Rect> {
+	let mut alan: Option<[usize; 4]> = None;
+	for (y, satir) in d.chunks_exact((gen * 4).max(4)).take(yuk).enumerate() {
+		let pikseller = satir.as_chunks::<4>().0;
+		let Some(sol) = pikseller.iter().position(|p| p[3] > esik) else { continue };
+		let sag = pikseller.iter().rposition(|p| p[3] > esik).unwrap_or(sol) + 1;
+		alan = Some(alan.map_or([sol, y, sag, y + 1], |[x0, y0, x1, _]| [x0.min(sol), y0, x1.max(sag), y + 1]));
 	}
-	if !var {
-		return None;
-	}
-	Some(egui::Rect::from_min_max(
-		egui::pos2(minx as f32, miny as f32),
-		egui::pos2((maxx + 1) as f32, (maxy + 1) as f32),
-	))
+	alan.map(|[x0, y0, x1, y1]| egui::Rect::from_min_max(egui::pos2(x0 as f32, y0 as f32), egui::pos2(x1 as f32, y1 as f32)))
 }
 
 /// ASS hizasına göre çizilmiş satırın çapa noktası.
@@ -4829,6 +4852,13 @@ impl GridApp {
 		if let Some(v) = self.video.take() {
 			unsafe { velnosub_abi_video_close(v.handle) };
 		}
+		let cozucu = match cozucu::Cozucu::yeni(ctx, h, w, hgt, kareler) {
+			Ok(cozucu) => cozucu,
+			Err(hata) => {
+				unsafe { velnosub_abi_video_close(h) };
+				return Err(hata);
+			}
+		};
 		self.video = Some(VideoSection {
 			handle: h,
 			w,
@@ -4841,7 +4871,11 @@ impl GridApp {
 			external_keys: None,
 			frame: 0,
 			info: bilgi.clone(),
-			dok: Some(texture),
+			cozucu,
+			istenen: None,
+			dok: texture,
+			resim: None,
+			alt: None,
 			olcek_yuzdesi: None,
 			preview_ratio: None,
 			yol: ender,
@@ -4945,85 +4979,33 @@ impl GridApp {
 	// ---- şerit gövdeleri: masaüstü panel ve mobil sekme AYNI gövdeyi paylaşır;
 	// `mobil` bayrağı yalnız dokunma hedefi boyunu ve satır düzenini değiştirir ----
 
-	/// P4.6 dilim 2: ASS önizleme kolu — şart ömrü altyazı kolunu izler;
-	/// kareler video fps ile ms'e çevrilir; her ms değişiminde bir render.
-	fn oniz_cek(
-		&mut self, ctx: &egui::Context, h: c_int,
-		gen: usize, yuk: usize, ms: i32,
-	) {
-		if self.oniz.h != h {
-			// altyazı kolu değişti: C tarafı abi_close ile şartı zaten
-			// yumlatır; burada yalnız durum sıfır küsur
+	/// Belgenin libass önizlemesini açık ve güncel tutar; hazırsa nesil numarasını
+	/// döndürür. `hemen` değilse yazarken yenileme kısa bir duraklamayı bekler.
+	fn oniz_hazirla(&mut self, ctx: &egui::Context, h: c_int, gen: usize, yuk: usize, hemen: bool) -> Option<u64> {
+		if self.oniz.h != h || self.oniz.gen != gen || self.oniz.yuk != yuk {
 			self.oniz = Oniz { h, gen, yuk, ..Oniz::default() };
-		} else if self.oniz.gen != gen || self.oniz.yuk != yuk {
-			if self.oniz.acik {
-				unsafe { velnosub_abi_render_close(h); }
+		} else if let Some(an) = self.oniz.eskidi {
+			let kalan = std::time::Duration::from_millis(120).saturating_sub(an.elapsed());
+			if hemen || kalan.is_zero() {
+				self.oniz = Oniz { h, gen, yuk, ..Oniz::default() };
+			} else {
+				ctx.request_repaint_after(kalan);
 			}
-			self.oniz = Oniz { h, gen, yuk, ..Oniz::default() };
 		}
 		if !self.oniz.denendi {
+			static NESIL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 			self.oniz.denendi = true;
-			let yol = std::env::var("VELNOSUB_FONT")
-				.unwrap_or_else(|_| "./DejaVuSans.ttf".into());
-			match CString::new(yol.clone()) {
-				Ok(y_c) => {
-					let a_c = CString::new("Default").unwrap_or_default();
-					let rc = unsafe {
-						velnosub_abi_render_open(
-							h, gen as c_int, yuk as c_int,
-							y_c.as_ptr(), a_c.as_ptr(),
-						)
-					};
-					if rc == 0 {
-						self.oniz.acik = true;
-						self.oniz.tampon = vec![0u8; gen * yuk * 4];
-						self.oniz.son_ms = -1;
-						self.oniz.hata = None;
-					} else {
-						self.oniz.hata = Some(format!(
-							"önizleme açılamadı: {}",
-							last_error()
-						));
-					}
-				}
-				Err(e) => {
-					self.oniz.hata =
-						Some(format!("font yolu kodlanamadı: {e}"))
-				}
-			}
-		}
-		if !self.oniz.acik {
-			return;
-		}
-		if ms != self.oniz.son_ms {
-			let n = self.oniz.gen * self.oniz.yuk * 4;
-			if self.oniz.tampon.len() != n {
-				self.oniz.tampon = vec![0u8; n];
-				self.oniz.son_ms = -1;
-			}
-			let rc = unsafe {
-				velnosub_abi_render_frame(
-					h, ms,
-					self.oniz.tampon.as_mut_ptr(),
-					n as c_int,
-				)
+			self.oniz.nesil = NESIL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+			let yol = std::env::var("VELNOSUB_FONT").unwrap_or_else(|_| "./DejaVuSans.ttf".into());
+			// Açık önizleme varsa çekirdek onu kendisi kapatır.
+			self.oniz.hata = match CString::new(yol) {
+				Ok(yol) if unsafe { velnosub_abi_render_open(h, gen as c_int, yuk as c_int, yol.as_ptr(), c"Default".as_ptr()) } == 0 => None,
+				Ok(_) => Some(format!("önizleme açılamadı: {}", last_error())),
+				Err(hata) => Some(format!("font yolu kodlanamadı: {hata}")),
 			};
-			if rc < 0 {
-				self.oniz.hata =
-					Some(format!("önizleme karesi: {}", last_error()));
-				return;
-			}
-			self.oniz.son_ms = ms;
-			self.oniz.etki = rc;
-			let img = egui::ColorImage::from_rgba_unmultiplied(
-				[self.oniz.gen, self.oniz.yuk],
-				&self.oniz.tampon,
-			);
-			let ad = format!("voniz_h{}_{}", h, ms);
-			self.oniz.dok = Some(
-				ctx.load_texture(&ad, img, egui::TextureOptions::default()),
-			);
+			self.oniz.acik = self.oniz.hata.is_none();
 		}
+		self.oniz.acik.then_some(self.oniz.nesil)
 	}
 
 	/// Çekirdekten ASS PlayRes boyutunu oku (Task 7 ABI).
@@ -5092,7 +5074,7 @@ impl GridApp {
 				self.typeset = None;
 				if !mobil {
 					// Aegisub: satır değişince araç açık kalır, yeni satırda sürer.
-					self.gorsel_arac(ui.ctx(), arac);
+					self.gorsel_arac(arac);
 					if let Some(t) = self.typeset.as_mut() { t.vektor_kip = kip; }
 				}
 			}
@@ -5111,7 +5093,7 @@ impl GridApp {
 						"seçili satırı video üzerinde taşı, ölçekle, döndür, clip/vektör/XY düzenle",
 					);
 				if b.clicked() {
-					self.typeset_basla(su.ctx(), sec);
+					self.typeset_basla(sec);
 				}
 			} else {
 				if mobil { su.label(RichText::new(format!("typeset · satır {}", sec + 1)).weak()); }
@@ -5167,7 +5149,7 @@ impl GridApp {
 	}
 
 	/// Seçili satırı typeset kipine al; satır görünmüyorsa başına atla.
-	fn typeset_basla(&mut self, ctx: &egui::Context, idx: usize) {
+	fn typeset_basla(&mut self, idx: usize) {
 		if self.handle.is_none() {
 			self.note = "typeset: açık dosya yok".into();
 			return;
@@ -5192,7 +5174,6 @@ impl GridApp {
 			.rows
 			.get(idx)
 			.and_then(|r| ass_ms(&r.son).ok());
-		let mut hata = None;
 		if let Some(v) = self.video.as_mut() {
 			v.oynat = false;
 			v.son_tik = None;
@@ -5201,12 +5182,7 @@ impl GridApp {
 					let ms = i64::from(v.kare_zamani(v.frame));
 					if ms < b || ms > s || s <= b {
 						let k = v.zamanlar.partition_point(|&start| i64::from(start) < b).min(v.zamanlar.len() - 1) as i32;
-						if k != v.frame {
-							v.frame = k;
-							if let Err(e) = v.cizim_cek(ctx) {
-								hata = Some(e);
-							}
-						}
+						v.frame = k;
 					}
 				}
 			}
@@ -5217,12 +5193,6 @@ impl GridApp {
 				velnosub_abi_audio_stop(a.handle);
 			}
 		}
-		if let Some(e) = hata {
-			if let Some(t) = self.typeset.as_mut() {
-				t.hata = Some(format!("video karesi: {e}"));
-			}
-		}
-		self.oniz.son_ms = -1;
 		self.note = format!("typeset: satır {} hazır", idx + 1);
 	}
 
@@ -5389,7 +5359,7 @@ impl GridApp {
 							img,
 							egui::TextureOptions::LINEAR,
 						));
-						t.bbox = alfa_bbox(&t.tampon, gen, yuk);
+						t.bbox = alfa_bbox(&t.tampon, gen, yuk, 4);
 						t.son_satir = sec;
 						t.son_ms = ms;
 						t.son_metin = render_metin;
@@ -5481,7 +5451,7 @@ impl GridApp {
 					let mut duz = metin.clone();
 					for tag in ["frx", "fry", "frz", "fr", "fax", "fay", "org"] { duz = ass_tags::etiket_sil(&duz, tag); }
 					let mut tampon = vec![0u8; n];
-					let kutu = satir_metin_cek(h, sec, &duz, ms, &mut tampon).ok().and_then(|_| alfa_bbox(&tampon, gen, yuk));
+					let kutu = satir_metin_cek(h, sec, &duz, ms, &mut tampon).ok().and_then(|_| alfa_bbox(&tampon, gen, yuk, 4));
 					let kurulan = kutu.and_then(|b| {
 						let (ox, oy) = (f64::from(t.script_w) / gen as f64, f64::from(t.script_h) / yuk as f64);
 						let bas = (f64::from(b.min.x) * ox, f64::from(b.min.y) * oy);
@@ -6394,7 +6364,7 @@ impl GridApp {
 					t.xy_hazir = false;
 					t.oniz_sifirla();
 				}
-				self.oniz.son_ms = -1;
+				self.oniz = Oniz::default();
 				self.note = format!("typeset yazıldı: satır {}", idx + 1);
 				true
 			}
@@ -6499,11 +6469,11 @@ impl GridApp {
 			}
 			Some(OynatKomutu::Tam) if !v.oynat => {
 				let (bas, uzun) = v.tam_oynatma_penceresi();
-				v.oynatmayi_baslat(ist, ui.ctx(), bas, uzun);
+				v.oynatmayi_baslat(ist, bas, uzun);
 			}
 			Some(OynatKomutu::Satir) if !v.oynat => {
 				let (d0, son) = (ist.oyn_d0, ist.oyn_son);
-				v.oynatmayi_baslat(ist, ui.ctx(), d0, son - d0);
+				v.oynatmayi_baslat(ist, d0, son - d0);
 			}
 			_ => {}
 		}
@@ -6526,9 +6496,6 @@ impl GridApp {
 			}
 			if tepki.changed() && kare != v.frame {
 				v.frame = kare;
-				if let Err(e) = v.cizim_cek(ui.ctx()) {
-					ist.v_hata = Some(e);
-				}
 			}
 		}
 		if alta {
@@ -6545,15 +6512,9 @@ impl GridApp {
 		ui.horizontal_wrapped(|su| {
 			if su.add(geri).clicked() && v.frame > 0 {
 				v.frame -= 1;
-				if let Err(e) = v.cizim_cek(su.ctx()) {
-					ist.v_hata = Some(e);
-				}
 			}
 			if su.add(ileri).clicked() && v.frame + 1 < v.kareler {
 				v.frame += 1;
-				if let Err(e) = v.cizim_cek(su.ctx()) {
-					ist.v_hata = Some(e);
-				}
 			}
 			// Oynarken tek "Durdur"; durmuşken "Oynat" (geçerli kareden sona) ve
 			// "Satırı oynat" (seçili satır). Ses hattı varsa bayrak v-blok sonrası beraber işlenir.
@@ -6572,14 +6533,14 @@ impl GridApp {
 					.clicked()
 				{
 					let (bas, uzun) = v.tam_oynatma_penceresi();
-					v.oynatmayi_baslat(ist, su.ctx(), bas, uzun);
+					v.oynatmayi_baslat(ist, bas, uzun);
 				}
 				if su.add(boyut(egui::Button::new(format!("{} Satırı oynat", ikon::PLAY))))
 					.on_hover_text("Seçili satırın süresince oynat")
 					.clicked()
 				{
 					let (d0, son) = (ist.oyn_d0, ist.oyn_son);
-					v.oynatmayi_baslat(ist, su.ctx(), d0, son - d0);
+					v.oynatmayi_baslat(ist, d0, son - d0);
 				}
 			}
 			for (label, forward) in [("Önceki ana kare", false), ("Sonraki ana kare", true)]
@@ -6592,12 +6553,7 @@ impl GridApp {
 				let dugme = su.add_enabled(hedef.is_some(), egui::Button::new(label).small());
 				if let Some(frame) = hedef {
 					if dugme.clicked() {
-						let previous = v.frame;
 						v.frame = frame;
-						if let Err(error) = v.cizim_cek(su.ctx()) {
-							v.frame = previous;
-							ist.v_hata = Some(error);
-						}
 					}
 				}
 			}
@@ -6626,23 +6582,16 @@ impl GridApp {
 			.and_then(|satir| Some((ass_ms(&satir.bas).ok()?, ass_ms(&satir.son).ok()?)));
 		let mut ist = VideoIstek { satir_araligi, oyn_son, oyn_d0, oyn_rate, oyn_toplam, ..Default::default() };
 		let mut aks_sec: Option<i64> = None;
-		if let Some(v) = self.video.as_mut() {
-			if v.dok.is_none() {
-				if let Err(e) = v.cizim_cek(ui.ctx()) {
-					ist.v_hata = Some(e);
-				}
-			}
-		}
 		let alta = !mobil && !compact;
 		if !alta {
 			self.video_denetimleri(ui, mobil, compact, false, &mut ist);
 		}
 
 		if let Some((video_handle, texture, width, height, ms, zoom, ratio)) = self.video.as_ref()
-			.and_then(|video| Some((
-				video.handle, video.dok.as_ref()?.id(), video.w, video.hgt,
+			.map(|video| (
+				video.handle, video.dok.id(), video.w, video.hgt,
 				video.kare_zamani(video.frame), video.olcek_yuzdesi, video.preview_ratio,
-			)))
+			))
 		{
 			let available_height = ui.clip_rect().bottom() - ui.cursor().min.y.max(ui.clip_rect().top());
 			let height_limit = if compact {
@@ -6655,10 +6604,16 @@ impl GridApp {
 			let size = layout::video_frame_size(
 				[ratio.map_or(width as f32, |ratio| height as f32 * ratio), height as f32], panel, if compact { None } else { zoom }, ui.ctx().pixels_per_point(),
 			);
-			if let Some(handle) = self.handle {
-				self.oniz_cek(ui.ctx(), handle, width, height, ms);
-			}
 			let editing = !compact && self.typeset.is_some();
+			let nesil = self.handle.and_then(|h| self.oniz_hazirla(ui.ctx(), h, width, height, editing).map(|nesil| (h, nesil)));
+			if let Some(video) = self.video.as_mut() {
+				let (alt_durumu, hata) = video.sonuclari_al(ui.ctx(), nesil.map(|(_, nesil)| nesil));
+				if nesil.is_none() { video.alt = None; }
+				if let Some(durum) = alt_durumu { self.oniz.hata = durum.err(); }
+				if hata.is_some() { ist.v_hata = hata; }
+				// Görsel araç etkinken yalnız seçili satır çizilir; tam katman gerekmez.
+				video.iste(nesil.filter(|_| !editing).map(|(h, nesil)| cozucu::AltIstek { h, nesil, ms }));
+			}
 			let bolge = egui::Rect::from_min_size(ui.cursor().min, egui::Vec2::from(panel)).intersect(ui.clip_rect());
 			let teker = !mobil && !ayarlar::acik("Video/Disable Scroll Zoom");
 			if teker && ui.rect_contains_pointer(bolge) {
@@ -6717,14 +6672,13 @@ impl GridApp {
 					}
 					if editing {
 						self.typeset_cek(frame, rect, width, height, ms);
-					} else if self.handle.is_some() && self.oniz.etki > 0 {
-						if let Some(overlay) = &self.oniz.dok {
-							frame.painter().image(
-								overlay.id(), rect,
-								egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
-								Color32::WHITE,
-							);
-						}
+					} else if let Some((katman, yer)) = self.video.as_ref().and_then(|video| video.alt.as_ref()) {
+						let yer = egui::Rect::from_min_max(rect.lerp_inside(yer.min.to_vec2()), rect.lerp_inside(yer.max.to_vec2()));
+						frame.painter().image(
+							katman.id(), yer,
+							egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+							Color32::WHITE,
+						);
 					}
 					if !compact && !mobil && !editing {
 						let yanit = frame.interact(rect, frame.scope_id().with("arti-imlec"), egui::Sense::click());
@@ -8176,6 +8130,7 @@ impl GridApp {
 			self.yerles();
 			return;
 		}
+		self.oniz.eskidi = Some(std::time::Instant::now());
 		for y in yazi {
 			let Some(h) = self.handle else { break };
 			let hata: Result<(), String> = match y {
@@ -9828,6 +9783,7 @@ mod tests {
 	#[cfg(target_os = "android")]
 	#[test]
 	fn android_large_document_and_hd_seek() {
+		let _sira = belge_sirasi();
 		use std::hash::{Hash, Hasher};
 		use std::time::Instant;
 		let root = std::path::PathBuf::from(std::env::var_os("VELNOSUB_TEST_ROOT")
@@ -9956,6 +9912,134 @@ mod tests {
 		}
 	}
 
+	/// Gerçek bir bölümle süre ölçümü: VELNOSUB_OLCUM_VIDEO ve VELNOSUB_OLCUM_ASS gerekir.
+	#[test]
+	#[ignore = "yerel video ister"]
+	fn olcum() {
+		let _sira = belge_sirasi();
+		use std::time::Instant;
+		extern "C" fn iptal_yok(_: *const std::ffi::c_void) -> c_int { 0 }
+		std::env::set_var("VELNOSUB_CONFIG_JSON", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/libresrc/default_config.json"));
+		let ortam = |ad| std::env::var(ad).expect(ad);
+		let olc = |ad: &str, tekrar: u32, is: &mut dyn FnMut()| {
+			let mut sureler: Vec<f64> = (0..tekrar).map(|_| { let bas = Instant::now(); is(); bas.elapsed().as_secs_f64() * 1000.0 }).collect();
+			sureler.sort_by(f64::total_cmp);
+			println!("OLCUM {ad:<34} ort {:8.2}  orta {:8.2}  en çok {:8.2} ms", sureler.iter().sum::<f64>() / f64::from(tekrar), sureler[sureler.len() / 2], sureler[sureler.len() - 1]);
+		};
+		let mut app = None;
+		olc("altyazıyı aç", 1, &mut || app = Some(GridApp::new(Some(ortam("VELNOSUB_OLCUM_ASS")), None)));
+		let mut app = app.unwrap();
+		assert!(app.handle.is_some(), "{}", app.note);
+		let yol = CString::new(ortam("VELNOSUB_OLCUM_VIDEO")).unwrap();
+		let mut kol = -1;
+		olc("videoyu aç", 1, &mut || kol = unsafe { velnosub_ui_open_video(yol.as_ptr(), iptal_yok, std::ptr::null()) });
+		assert!(kol >= 0, "{}", last_error());
+		let (gen, yuk, _, _) = video_geom(kol).unwrap();
+		let (gen, yuk) = (gen as usize, yuk as usize);
+		olc("konuma git (12 ayrı yer)", 12, &mut { let mut k = 0; move || { k += 2500; video_kare(kol, k, gen, yuk).unwrap(); } });
+		video_kare(kol, 6200, gen, yuk).unwrap();
+		let mut son = Vec::new();
+		olc("sıralı kare çöz", 120, &mut { let mut k = 6200; let son = &mut son; move || { k += 1; *son = video_kare(kol, k, gen, yuk).unwrap(); } });
+		olc("BGRA dönüştür", 20, &mut || { std::hint::black_box(bgra_to_image(&son, gen, yuk)); });
+
+		let ctx = egui::Context::default();
+		let h = app.handle.unwrap();
+		olc("önizlemeyi aç", 1, &mut || { app.oniz_hazirla(&ctx, h, gen, yuk, true); });
+		let mut tampon = Vec::new();
+		assert!(app.oniz.acik, "{:?}", app.oniz.hata);
+		for (ad, bas) in [("altyazı: boş/normal sahne", 600_000), ("altyazı: 1000 satırlık sahne", 258_300)] {
+			olc(ad, 30, &mut { let mut ms = bas; let tampon = &mut tampon; move || { ms += 42; cozucu::altyazi_ciz(h, ms, gen, yuk, tampon).unwrap(); } });
+		}
+		app.secili = Some(100);
+		app.duzen = Duzen::Masaustu;
+		olc("arayüz karesi (videosuz)", 60, &mut || {
+			let mut cikti = ctx.run_ui(egui::RawInput {
+				screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1900.0, 1000.0))), ..Default::default()
+			}, |ui| { let ctx = ui.ctx().clone(); app.ek_isler(&ctx); app.masaustu_cerceve(ui, false); });
+			std::hint::black_box(ctx.tessellate(std::mem::take(&mut cikti.shapes), 1.0));
+			cikti.textures_delta.clear();
+		});
+		olc("metin düzenle (yeni geçmiş)", 10, &mut || { app.son_an = None; app.yazlari_uygula(vec![Yazi::MetinVal(100, "deneme".into())]); });
+		olc("metin düzenle (yazarken)", 10, &mut || app.yazlari_uygula(vec![Yazi::MetinVal(100, "deneme 2".into())]));
+		let h = app.handle.unwrap();
+		olc("düzenleme sonrası önizleme", 5, &mut || {
+			app.yazlari_uygula(vec![Yazi::MetinVal(100, "deneme 3".into())]);
+			app.oniz_hazirla(&ctx, h, gen, yuk, true);
+		});
+		olc("geri al", 5, &mut || app.geri_al());
+
+		// Arka plan çözücüsüyle arayüz döngüsü; ses açılmaz.
+		let ilk = bgra_to_image(&video_kare(kol, 0, gen, yuk).unwrap(), gen, yuk);
+		app.load_video(&ctx, ReadyVideo { opened: OpenedVideo(Some(kol)), path: ortam("VELNOSUB_OLCUM_VIDEO"), first_frame: ilk }).unwrap();
+		let kare = |app: &mut GridApp| {
+			let bas = Instant::now();
+			let mut cikti = ctx.run_ui(egui::RawInput {
+				screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1900.0, 1000.0))), ..Default::default()
+			}, |ui| app.masaustu_cerceve(ui, false));
+			std::hint::black_box(ctx.tessellate(std::mem::take(&mut cikti.shapes), 1.0));
+			cikti.textures_delta.clear();
+			bas.elapsed().as_secs_f64() * 1000.0
+		};
+		for _ in 0..3 { kare(&mut app); }
+		let medyan = |app: &mut GridApp| {
+			let mut sureler: Vec<f64> = (0..60).map(|_| kare(app)).collect();
+			sureler.sort_by(f64::total_cmp);
+			(sureler[30], sureler[59])
+		};
+		let (orta, en_cok) = medyan(&mut app);
+		println!("OLCUM arayüz karesi (video): orta {orta:.1} en çok {en_cok:.1} ms");
+		let ses_yolu = ortam("VELNOSUB_OLCUM_VIDEO");
+		let bas = Instant::now();
+		let ses = GridApp::audio_open(&ses_yolu, &std::sync::atomic::AtomicBool::new(false)).unwrap();
+		app.load_audio(ses, ses_yolu).unwrap();
+		println!("OLCUM sesi aç {} ms", bas.elapsed().as_millis());
+		for kip in [SesMod::Dalga, SesMod::Spektrum] {
+			let ses = app.audio.as_mut().unwrap();
+			ses.mod_ = kip;
+			ses.d0 = 0;
+			let ad = if kip == SesMod::Dalga { "dalga" } else { "spektrum" };
+			let (orta, en_cok) = medyan(&mut app);
+			println!("OLCUM arayüz karesi (video + {ad}): orta {orta:.1} en çok {en_cok:.1} ms");
+			let mut sureler: Vec<f64> = (0..30).map(|i| {
+				let ses = app.audio.as_mut().unwrap();
+				ses.adet = 10 * 48_000;
+				ses.d0 = i * 48_000;
+				kare(&mut app)
+			}).collect();
+			sureler.sort_by(f64::total_cmp);
+			println!("OLCUM   kaydırırken 10 sn {ad}: orta {:.1} en çok {:.1} ms", sureler[15], sureler[29]);
+		}
+		let ses = app.audio.take().unwrap();
+		unsafe { velnosub_abi_audio_close(ses.handle) };
+		for hedef in [5_000, 20_000, 33_000] {
+			app.video.as_mut().unwrap().frame = hedef;
+			let bas = Instant::now();
+			let mut en_cok = 0f64;
+			while app.video.as_ref().unwrap().resim.as_ref().is_none_or(|(hazir, _)| *hazir != hedef) {
+				en_cok = en_cok.max(kare(&mut app));
+				assert!(bas.elapsed().as_secs() < 10);
+				std::thread::sleep(std::time::Duration::from_millis(4));
+			}
+			println!("OLCUM konuma git {hedef}: görüntü {} ms sonra, arayüz en çok {en_cok:.1} ms", bas.elapsed().as_millis());
+		}
+		for (ad, ms) in [("normal sahne", 600_000), ("1000 satırlık sahne", 257_000)] {
+			let video = app.video.as_mut().unwrap();
+			video.frame = video.zamandaki_kare(ms);
+			video.oynatmayi_baslat(&mut VideoIstek::default(), ms, 5000);
+			let mut gelen = std::collections::BTreeSet::new();
+			let mut sureler = Vec::new();
+			let bas = Instant::now();
+			while app.video.as_ref().unwrap().oynat {
+				sureler.push(kare(&mut app));
+				gelen.extend(app.video.as_ref().unwrap().resim.as_ref().map(|(kare, _)| *kare));
+				assert!(bas.elapsed().as_secs() < 10);
+				std::thread::sleep(std::time::Duration::from_millis(8));
+			}
+			sureler.sort_by(f64::total_cmp);
+			println!("OLCUM oynat {ad}: 5 sn'de {}/120 kare, arayüz orta {:.1} en çok {:.1} ms", gelen.len(), sureler[sureler.len() / 2], sureler[sureler.len() - 1]);
+		}
+	}
+
 	/// Klasik düzeni penceresiz çizer, menüleri sahte fare olaylarıyla açar.
 	/// Çekirdek tek iş parçacıklı olduğundan belge testinin içinden çağrılır.
 	fn masaustu_menuleri(app: &mut GridApp) {
@@ -10034,7 +10118,29 @@ mod tests {
 	}
 
 	#[test]
+	fn metin_duzenlenince_onizleme_yenilenir() {
+		let _sira = belge_sirasi();
+		let kok = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+		std::env::set_var("VELNOSUB_CONFIG_JSON", kok.join("src/libresrc/default_config.json"));
+		let yol = kok.join("tools/cross/apk-ui/seed/karaskel-dene.ass").to_str().unwrap().to_string();
+		let ctx = egui::Context::default();
+		let mut app = GridApp::new(Some(yol), None);
+		let h = app.handle.unwrap();
+		app.oniz_hazirla(&ctx, h, 64, 36, false);
+		let ilk = app.oniz.nesil;
+		app.oniz_hazirla(&ctx, h, 64, 36, false);
+		assert_eq!(app.oniz.nesil, ilk, "değişmeyen belge yeniden açılmamalı");
+		app.yazlari_uygula(vec![Yazi::MetinVal(0, "yeni".into())]);
+		app.oniz_hazirla(&ctx, h, 64, 36, false);
+		assert_eq!(app.oniz.nesil, ilk, "yazarken kısa duraklama beklenmeli");
+		std::thread::sleep(std::time::Duration::from_millis(130));
+		app.oniz_hazirla(&ctx, h, 64, 36, false);
+		assert_ne!(app.oniz.nesil, ilk);
+	}
+
+	#[test]
 	fn belge_gecmisi_ve_basarisiz_acma() {
+		let _sira = belge_sirasi();
 		let root = std::env::var_os("VELNOSUB_TEST_ROOT")
 			.map(std::path::PathBuf::from)
 			.unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
@@ -10270,10 +10376,10 @@ end)
 			let i = (y * w + x) * 4;
 			d[i + 3] = 255;
 		}
-		let bb = alfa_bbox(&d, w, h).expect("alfa sınırı");
+		let bb = alfa_bbox(&d, w, h, 4).expect("alfa sınırı");
 		assert_eq!(bb.min, egui::pos2(1.0, 1.0));
 		assert_eq!(bb.max, egui::pos2(4.0, 3.0));
-		assert!(alfa_bbox(&vec![0u8; w * h * 4], w, h).is_none());
+		assert!(alfa_bbox(&vec![0u8; w * h * 4], w, h, 4).is_none());
 	}
 
 	#[test]

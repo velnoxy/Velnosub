@@ -226,8 +226,8 @@ impl GridApp {
 		self.typeset = None;
 	}
 
-	pub(super) fn vektor_kipi_sec(&mut self, ctx: &egui::Context, kip: VektorKip) {
-		self.gorsel_arac(ctx, Arac::Vektor);
+	pub(super) fn vektor_kipi_sec(&mut self, kip: VektorKip) {
+		self.gorsel_arac(Arac::Vektor);
 		if let Some(t) = self.typeset.as_mut() { t.vektor_kip = kip; }
 	}
 

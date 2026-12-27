@@ -738,8 +738,8 @@ impl GridApp {
 			Istek::ArkaVideo => {
 				let betik = self.script_size().map_or((384.0, 288.0), |(gen, yuk)| (f64::from(gen), f64::from(yuk)));
 				if let Some(video) = &self.video {
-					match video_kare(video.handle, video.frame, video.w, video.hgt) {
-						Ok(kare) => c.arka_koy(ctx, bgra_to_image(&kare, video.w, video.hgt), (0.0 - c.konum.0, 0.0 - c.konum.1), betik),
+					match video.resim_al(video.frame) {
+						Ok(kare) => c.arka_koy(ctx, (*kare).clone(), (0.0 - c.konum.0, 0.0 - c.konum.1), betik),
 						Err(hata) => c.bilgi = format!("Video karesi alınamadı: {hata}"),
 					}
 				}

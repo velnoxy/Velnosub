@@ -1705,9 +1705,8 @@ impl VideoSection {
 	/// Tek pikselin RGB değeri (video koordinatı).
 	fn piksel(&self, kare: i32, x: i32, y: i32) -> Result<[u8; 3], String> {
 		if x < 0 || y < 0 || x as usize >= self.w || y as usize >= self.hgt { return Err("Nokta videonun dışında".into()); }
-		let bgra = video_kare(self.handle, kare, self.w, self.hgt)?;
-		let at = (y as usize * self.w + x as usize) * 4;
-		Ok([bgra[at + 2], bgra[at + 1], bgra[at]])
+		let [r, g, b, _] = self.resim_al(kare)?.pixels[y as usize * self.w + x as usize].to_array();
+		Ok([r, g, b])
 	}
 }
 
