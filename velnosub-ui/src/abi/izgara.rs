@@ -352,7 +352,7 @@ mod tests {
 	fn surukleyerek_secim() {
 		let _sira = belge_sirasi();
 		// Çekirdek süreçte bir kez başlar; yanındaki testler de bu yolu bekler.
-		std::env::set_var("VELNOSUB_CONFIG_JSON", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/libresrc/default_config.json"));
+		test_koku();
 		let mut app = GridApp::new(None, None);
 		app.ek.gorunur = (0..10).collect();
 		app.rows = (0..10).map(|_| Row {

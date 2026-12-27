@@ -164,7 +164,7 @@ mod tests {
 	#[ignore = "örnek MKV ister"]
 	fn mkv_secilen_akisi_ve_videoyu_acar() {
 		let _sira = belge_sirasi();
-		std::env::set_var("VELNOSUB_CONFIG_JSON", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/libresrc/default_config.json"));
+		test_koku();
 		let yol = std::env::var("VELNOSUB_KAPSAYICI").unwrap();
 		let ctx = egui::Context::default();
 		let mut app = GridApp::new(None, None);

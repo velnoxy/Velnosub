@@ -15,10 +15,11 @@ ffmpeg -v error -f lavfi -i testsrc2=s=1920x1080:r=24:d=3 \
 adb push "$fixture_dir/performance-1080p.mp4" "$device_dir/performance-1080p.mp4"
 
 adb shell mkdir -p "$device_dir/src/libresrc" "$device_dir/tools/cross/apk-ui/seed" \
-    "$device_dir/lib" "$device_dir/cache"
+    "$device_dir/lib" "$device_dir/cache" "$device_dir/velnosub-ui"
 adb push "$TEST_BINARY" "$device_dir/tests"
 adb push "$REPO/src/libresrc/default_config.json" "$device_dir/src/libresrc/"
 adb push "$REPO/tools/cross/apk-ui/seed/karaskel-dene.ass" "$device_dir/tools/cross/apk-ui/seed/"
+adb push "$REPO/velnosub-ui/testdata" "$device_dir/velnosub-ui/"
 adb push "$LIBRARIES/." "$device_dir/lib/"
 adb shell chmod 755 "$device_dir/tests"
 adb shell "cd $device_dir && HOME=$device_dir TMPDIR=$device_dir/cache \

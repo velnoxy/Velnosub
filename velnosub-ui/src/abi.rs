@@ -501,6 +501,16 @@ fn belge_sirasi() -> std::sync::MutexGuard<'static, ()> {
 	SIRA.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Testlerin kaynak dosyalarının kökü; cihazda `test-adb.sh` kopyalar. Çekirdek
+/// süreçte bir kez başladığından bütün testler aynı ayar dosyasını kullanmalı.
+#[cfg(test)]
+fn test_koku() -> std::path::PathBuf {
+	let kok = std::env::var_os("VELNOSUB_TEST_ROOT").map(std::path::PathBuf::from)
+		.unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
+	std::env::set_var("VELNOSUB_CONFIG_JSON", kok.join("src/libresrc/default_config.json"));
+	kok
+}
+
 /// libass durumu iş parçacıkları arasında paylaşılamaz: arka plan çözücüsü ile
 /// arayüz bu fonksiyonları sırayla kullanır.
 fn ass_kilidi() -> std::sync::MutexGuard<'static, ()> {
@@ -9743,7 +9753,7 @@ mod tests {
 		let _sira = belge_sirasi();
 		use std::time::Instant;
 		extern "C" fn iptal_yok(_: *const std::ffi::c_void) -> c_int { 0 }
-		std::env::set_var("VELNOSUB_CONFIG_JSON", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/libresrc/default_config.json"));
+		test_koku();
 		let ortam = |ad| std::env::var(ad).expect(ad);
 		let olc = |ad: &str, tekrar: u32, is: &mut dyn FnMut()| {
 			let mut sureler: Vec<f64> = (0..tekrar).map(|_| { let bas = Instant::now(); is(); bas.elapsed().as_secs_f64() * 1000.0 }).collect();
@@ -9945,11 +9955,10 @@ mod tests {
 	fn video_renkleri_kendi_matrisiyle_cozulur() {
 		extern "C" fn iptal_yok(_: *const std::ffi::c_void) -> c_int { 0 }
 		let _sira = belge_sirasi();
-		let kok = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-		std::env::set_var("VELNOSUB_CONFIG_JSON", kok.join("../src/libresrc/default_config.json"));
+		let kok = test_koku();
 		drop(GridApp::new(None, None));
 		let renkler = ["bt601.mp4", "bt709.mp4", "tam-aralik.mp4"].map(|ad| {
-			let yol = CString::new(kok.join("testdata").join(ad).to_str().unwrap()).unwrap();
+			let yol = CString::new(kok.join("velnosub-ui/testdata").join(ad).to_str().unwrap()).unwrap();
 			let kol = unsafe { velnosub_ui_open_video(yol.as_ptr(), iptal_yok, std::ptr::null()) };
 			assert!(kol >= 0, "{ad}: {}", last_error());
 			let bgra = video_kare(kol, 0, 64, 64).unwrap();
@@ -9963,8 +9972,7 @@ mod tests {
 	#[test]
 	fn metin_duzenlenince_onizleme_yenilenir() {
 		let _sira = belge_sirasi();
-		let kok = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-		std::env::set_var("VELNOSUB_CONFIG_JSON", kok.join("src/libresrc/default_config.json"));
+		let kok = test_koku();
 		let yol = kok.join("tools/cross/apk-ui/seed/karaskel-dene.ass").to_str().unwrap().to_string();
 		let ctx = egui::Context::default();
 		let mut app = GridApp::new(Some(yol), None);
@@ -9984,10 +9992,7 @@ mod tests {
 	#[test]
 	fn belge_gecmisi_ve_basarisiz_acma() {
 		let _sira = belge_sirasi();
-		let root = std::env::var_os("VELNOSUB_TEST_ROOT")
-			.map(std::path::PathBuf::from)
-			.unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
-		std::env::set_var("VELNOSUB_CONFIG_JSON", root.join("src/libresrc/default_config.json"));
+		let root = test_koku();
 		let source = root.join("tools/cross/apk-ui/seed/karaskel-dene.ass");
 		let source = source.to_str().unwrap();
 		let mut app = GridApp::new(Some(source.into()), None);

@@ -608,8 +608,7 @@ mod tests {
 
 	/// İlk satırı 1–3 sn, diğerleri 40–41 sn olan belge ve ses.
 	fn uygulama(ad: &str, saniye: u32) -> (GridApp, std::path::PathBuf) {
-		let kok = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-		std::env::set_var("VELNOSUB_CONFIG_JSON", kok.join("src/libresrc/default_config.json"));
+		let kok = test_koku();
 		let mut app = GridApp::new(Some(kok.join("tools/cross/apk-ui/seed/karaskel-dene.ass").to_str().unwrap().into()), None);
 		app.ek.masaustu = true;
 		let hepsi = (0..app.rows.len()).collect();
