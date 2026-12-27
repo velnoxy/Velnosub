@@ -124,7 +124,8 @@ public final class DocumentActivity extends NativeActivity {
 
     // Picked files are copied into the cache; copies from earlier runs are unreachable.
     private void deleteOldImports() {
-        File[] old = getCacheDir().listFiles((dir, name) -> name.startsWith("velnosub-import-"));
+        File[] old = getCacheDir().listFiles((dir, name) ->
+                name.startsWith("velnosub-import-") || name.startsWith("velnosub-export-"));
         if (old == null)
             return;
         new Thread(() -> {
@@ -168,7 +169,42 @@ public final class DocumentActivity extends NativeActivity {
 
     private String exportPath;
 
+    // Local copy -> the document it came from or was saved to, so Save can overwrite it.
+    private final java.util.Map<String, Uri> documents = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private void writeDocument(String source, Uri uri) throws IOException {
+        try (OutputStream output = getContentResolver().openOutputStream(uri, "wt")) {
+            if (output == null)
+                throw new IOException("Missing output stream");
+            Files.copy(new File(source).toPath(), output);
+        }
+        documents.put(source, uri);
+    }
+
+    // The title of an overwrite request is the local copy whose document should be replaced.
+    private void overwriteDocument(byte[] path, byte[] title) {
+        String source = new String(path, StandardCharsets.UTF_8);
+        String copy = new String(title, StandardCharsets.UTF_8);
+        Uri uri = documents.get(copy);
+        new Thread(() -> {
+            try {
+                if (uri == null)
+                    throw new IOException("Unknown document");
+                writeDocument(source, uri);
+                documents.remove(copy);
+                report(1, "");
+            } catch (IOException | RuntimeException error) {
+                // Read-only, moved or deleted: ask where to save instead of losing the changes.
+                pickDocument(3, path, new File(source).getName().getBytes(StandardCharsets.UTF_8));
+            }
+        }, "velnosub-document").start();
+    }
+
     public void pickDocument(int kind, byte[] path, byte[] title) {
+        if (kind == 4) {
+            overwriteDocument(path, title);
+            return;
+        }
         runOnUiThread(() -> {
             boolean save = kind == 3;
             Intent intent = new Intent(save ? Intent.ACTION_CREATE_DOCUMENT : Intent.ACTION_OPEN_DOCUMENT);
@@ -205,11 +241,7 @@ public final class DocumentActivity extends NativeActivity {
                 if (request == SAVE_DOCUMENT) {
                     if (source == null)
                         throw new IOException("Missing export source");
-                    try (OutputStream output = getContentResolver().openOutputStream(uri, "wt")) {
-                        if (output == null)
-                            throw new IOException("Missing output stream");
-                        Files.copy(new File(source).toPath(), output);
-                    }
+                    writeDocument(source, uri);
                     report(1, "");
                 } else {
                     file = new File(Files.createTempDirectory(getCacheDir().toPath(), "velnosub-import-").toFile(), displayName(uri));
@@ -222,6 +254,7 @@ public final class DocumentActivity extends NativeActivity {
                         while ((count = input.read(buffer)) != -1)
                             output.write(buffer, 0, count);
                     }
+                    documents.put(file.getAbsolutePath(), uri);
                     report(1, file.getAbsolutePath());
                 }
             } catch (IOException | RuntimeException error) {

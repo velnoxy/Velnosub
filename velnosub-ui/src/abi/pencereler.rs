@@ -263,7 +263,8 @@ impl GridApp {
 
 	fn otomatik_kaydet(&mut self, ctx: &egui::Context) {
 		if !self.belge_degisti() { self.ek.oto_kayit = None; return; }
-		if ayarlar::acik("App/Auto/Save on Every Change") && self.son_an.is_none() {
+		// Android'de `save_path` önbellekteki kopyadır; asıl belge yalnız `kaydet` ile yazılır.
+		if !cfg!(target_os = "android") && ayarlar::acik("App/Auto/Save on Every Change") && self.son_an.is_none() {
 			if let Some(yol) = self.save_path.clone() { self.save_to(&yol); return; }
 		}
 		if !ayarlar::acik("App/Auto/Save") { return; }

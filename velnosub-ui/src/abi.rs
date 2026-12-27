@@ -1811,6 +1811,12 @@ impl Drop for MacroExport {
 	}
 }
 
+/// `DocumentActivity`nin seçilen belgeden önbelleğe aldığı kopya mı?
+fn android_kopyasi(yol: &str) -> bool {
+	std::path::Path::new(yol).parent().and_then(|klasor| klasor.file_name())
+		.is_some_and(|ad| ad.to_string_lossy().starts_with("velnosub-import-"))
+}
+
 #[cfg(target_os = "android")]
 enum AndroidBelge {
 	LuaModule,
@@ -4396,7 +4402,9 @@ impl GridApp {
 		self.note = format!("{ad} — {ev} satır, {st} stil");
 		// Aegisub gibi ilk Kaydet açılan dosyanın üzerine yazar. ASS dışındaki
 		// biçimler bilgi kaybettirebileceğinden yer sormaya devam eder.
-		if self.belge_bicimi() == "ass" && !cfg!(target_os = "android") && !self.onbellekte(path)
+		// Android'de `path` seçilen belgenin kopyasıdır; Java tarafı ondan asıl belgeyi bulur.
+		let yazilabilir = if cfg!(target_os = "android") { android_kopyasi(path) } else { !self.onbellekte(path) };
+		if self.belge_bicimi() == "ass" && yazilabilir
 			&& path.to_ascii_lowercase().ends_with(".ass") && !path.ends_with(".AUTOSAVE.ass") {
 			self.save_path = Some(path.to_owned());
 		}
@@ -4501,6 +4509,9 @@ impl GridApp {
 
 	fn kaydet(&mut self) {
 		if let Some(path) = self.save_path.clone() {
+			#[cfg(target_os = "android")]
+			self.android_uzerine_yaz(path);
+			#[cfg(not(target_os = "android"))]
 			self.save_to(&path);
 			return;
 		}
@@ -4555,11 +4566,20 @@ impl GridApp {
 
 	#[cfg(target_os = "android")]
 	fn saf_yaz(&mut self, h: c_int, name: &str, format: &str, export_only: bool) {
-		self.saf_stage(name, format, export_only, |_, cpath| write_document(h, cpath));
+		self.saf_stage(name, format, export_only, None, |_, cpath| write_document(h, cpath));
+	}
+
+	/// Kopyası `kopya` olan asıl belgenin üzerine yazar; belgeye artık ulaşılamıyorsa
+	/// Java tarafı kayıt yerini sorar.
+	#[cfg(target_os = "android")]
+	fn android_uzerine_yaz(&mut self, kopya: String) {
+		let Some(h) = self.handle else { return };
+		let ad = std::path::Path::new(&kopya).file_stem().unwrap_or_default().to_string_lossy().into_owned();
+		self.saf_stage(&ad, self.belge_bicimi(), false, Some(&kopya), |_, cpath| write_document(h, cpath));
 	}
 
 	#[cfg(target_os = "android")]
-	fn saf_stage(&mut self, name: &str, format: &str, export_only: bool,
+	fn saf_stage(&mut self, name: &str, format: &str, export_only: bool, uzerine: Option<&str>,
 		write: impl FnOnce(&std::path::Path, &CStr) -> Result<(), String>) {
 		if self.android_belge.is_some() { return; }
 
@@ -4580,7 +4600,8 @@ impl GridApp {
 			Self::remove_saf_stage(&path);
 			return;
 		}
-		self.android_belge_sec(AndroidBelge::Kaydet(path.clone(), export_only), 3, &path.to_string_lossy(), &name);
+		let (tur, baslik) = uzerine.map_or((3, name.as_str()), |kopya| (4, kopya));
+		self.android_belge_sec(AndroidBelge::Kaydet(path.clone(), export_only), tur, &path.to_string_lossy(), baslik);
 		if self.android_belge.is_none() {
 			Self::remove_saf_stage(&path);
 		}
@@ -4692,6 +4713,7 @@ impl GridApp {
 			}
 			AndroidBelge::Kaydet(staged, false) => {
 				self.path = Some(staged.to_string_lossy().into_owned());
+				self.save_path = self.path.clone();
 				if let Some(previous) = self.android_saved_snapshot.replace(staged) {
 					Self::remove_saf_stage(&previous);
 				}
@@ -6443,7 +6465,7 @@ impl GridApp {
 		let Some(video) = self.video.as_ref() else { return };
 		let (name, values) = if timecodes { ("timecodes", video.timeline()) } else { ("keyframes", video.keyframes()) };
 		let contents = crate::video_metadata::export(values, timecodes);
-		self.saf_stage(name, "txt", true, |path, _| std::fs::write(path, contents).map_err(|error| error.to_string()));
+		self.saf_stage(name, "txt", true, None, |path, _| std::fs::write(path, contents).map_err(|error| error.to_string()));
 	}
 
 	/// Video denetimleri (adım, oynat, ana kare, ölçek) ve oynatma zamanlayıcısı.
@@ -9974,6 +9996,13 @@ mod tests {
 		for ad in ["Kaynak", "Etiket"] { bul(&fluent, ad); }
 		app.duzen = duzen;
 		app.yerles();
+	}
+
+	#[test]
+	fn android_yalniz_secilen_belgenin_uzerine_yazar() {
+		assert!(android_kopyasi("/data/user/0/x/cache/velnosub-import-91/bölüm 1.ass"));
+		assert!(!android_kopyasi("/data/user/0/x/cache/velnosub-altyazi/bölüm.ass"));
+		assert!(!android_kopyasi("bölüm.ass"));
 	}
 
 	/// Üç video da aynı rengi (200, 60, 60) farklı matris ve aralıkla saklar.
