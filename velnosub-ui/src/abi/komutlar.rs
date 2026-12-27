@@ -269,7 +269,7 @@ pub(crate) const KOMUTLAR: &[Komut] = &[
 	k("audio/save/clip", "Seçimi WAV olarak kaydet…", "Ses", Ses, &[], |a, _| a.ses_klibi_kaydet()),
 	k("audio/play/selection", "Seçimi oynat", "Ses|Oynat", Ses, &[(YOK, Key::S)], |a, _| a.ses_cal(Cal::Secim)),
 	k("audio/play/line", "Satırı oynat", "Ses|Oynat", Ses, &[(YOK, Key::R)], |a, _| a.ses_cal(Cal::Satir)),
-	k("audio/play/current", "İmleçten oynat", "Ses|Oynat", Ses, &[], |a, _| a.ses_cal(Cal::Imlec)),
+	k("audio/play/current", "Seçimi oynat (değişikliği izlemeden)", "Ses|Oynat", Ses, &[], |a, _| a.ses_cal(Cal::Imlec)),
 	k("audio/play/selection/before", "Seçimden önceki 500 ms", "Ses|Oynat", Ses, &[(YOK, Key::Q)], |a, _| a.ses_cal(Cal::Once)),
 	k("audio/play/selection/after", "Seçimden sonraki 500 ms", "Ses|Oynat", Ses, &[(YOK, Key::W)], |a, _| a.ses_cal(Cal::Sonra)),
 	k("audio/play/selection/begin", "Seçimin ilk 500 ms'si", "Ses|Oynat", Ses, &[(YOK, Key::E)], |a, _| a.ses_cal(Cal::Bas)),
@@ -537,6 +537,12 @@ impl GridApp {
 			return;
 		}
 		let metinde = odak.is_some();
+		// Son tıklanan yer ses görüntüsüyse Enter işler, boşluk çalar (Aegisub `Audio`).
+		if !metinde && self.audio.as_ref().is_some_and(|ses| ses.gosterge.odak) {
+			let basildi = |tus| ui.input_mut(|girdi| girdi.modifiers.is_none() && girdi.consume_key(Modifiers::NONE, tus));
+			if basildi(Key::Enter) { self.ses_isle(None, false); return; }
+			if basildi(Key::Space) { self.ses_cal(Cal::Secim); return; }
+		}
 		let sesli = self.audio.is_some();
 		let eylem = self.hotkeys.eslesen(ui, |eylem, degistirici, tus| {
 			let yalin = !degistirici.command && !degistirici.alt;
@@ -1148,6 +1154,7 @@ impl GridApp {
 
 	fn pay_ekle(&mut self, one: bool, sona: bool) {
 		let (on, son) = (ayarlar::sayi("Audio/Lead/IN"), ayarlar::sayi("Audio/Lead/OUT"));
+		if self.ses_zamanini_degistir(|bas, bitis| (if one { bas - on } else { bas }, if sona { bitis + son } else { bitis })) { return; }
 		self.secilileri_duzenle("Pay eklendi", |_, satir| {
 			if one { satir.bas -= on; }
 			if sona { satir.son += son; }
@@ -1155,6 +1162,11 @@ impl GridApp {
 	}
 
 	fn ince_ayar(&mut self, bas: i64, son: i64, kaydir: bool) {
+		if !kaydir && self.ses_zamanini_degistir(|eski_bas, eski_son| {
+			let yeni_bas = (eski_bas + bas).min(eski_son);
+			(yeni_bas, (eski_son + son).max(yeni_bas))
+		}) { return; }
+		if kaydir { self.sesle(|app, ses| app.ses_zamanini_isle(ses)); }
 		let secili = self.selected_rows();
 		let Some(&sonuncu) = secili.last() else { return };
 		let hedef = if kaydir { (secili[0]..self.rows.len()).collect() } else { secili.clone() };
@@ -1374,17 +1386,17 @@ impl GridApp {
 		Some(sonuc)
 	}
 
-	/// Ses seçimi; yoksa etkin satırın aralığı (örnek olarak).
-	fn ses_araligi(&self, satir: bool) -> Option<(i64, i64)> {
-		let ses = self.audio.as_ref()?;
-		if let Some(secim) = ses.secim.filter(|(bas, son)| !satir && son > bas) { return Some(secim); }
-		let satir = self.satir_al(self.secili.filter(|&i| i < self.rows.len())?);
-		Some((ms_ornek(satir.bas, ses.rate), ms_ornek(satir.son, ses.rate)))
+	/// Etkin satırın ses üzerindeki, belki henüz işlenmemiş aralığı (örnek olarak).
+	fn ses_araligi(&mut self) -> Option<(i64, i64)> {
+		self.sesle(|app, ses| {
+			app.ses_zamanini_tazele(ses);
+			let (bas, son) = ses.zaman.aralik()?;
+			Some((ms_ornek(bas, ses.rate), ms_ornek(son, ses.rate)))
+		}).flatten()
 	}
 
 	fn ses_cal(&mut self, kip: Cal) {
-		if let Cal::Imlec = kip { self.sesle(|app, ses| app.ses_imlecten_oynat(ses)); return; }
-		let Some((bas, son)) = self.ses_araligi(matches!(kip, Cal::Satir)) else { self.note = "Önce bir satır seç".into(); return };
+		let Some((bas, son)) = self.ses_araligi() else { self.note = "Önce bir satır seç".into(); return };
 		self.sesle(|app, ses| {
 			let yarim = ms_ornek(500, ses.rate);
 			let (bas, son) = match kip {
@@ -1396,6 +1408,8 @@ impl GridApp {
 				Cal::Tamami => (bas, ses.toplam),
 			};
 			app.ses_oynat(ses, bas, son - bas);
+			// Bu ikisi çalarken bitiş taşınırsa ona uyar.
+			if matches!(kip, Cal::Secim | Cal::Son) { ses.gosterge.calinan_son = Some(son); }
 		});
 	}
 
@@ -1403,38 +1417,29 @@ impl GridApp {
 		if self.audio.as_ref().is_some_and(|ses| ses.oynatma_denendi) { self.stop_timeline_playback(); } else { self.ses_cal(Cal::Secim); }
 	}
 
-	/// Ses seçimini satıra yazar. `ilerle`: `None` ayara uyar.
+	/// Bekleyen sınır değişikliklerini satıra yazar. `ilerle`: `None` ayara uyar.
 	pub(super) fn ses_isle(&mut self, ilerle: Option<bool>, varsayilan_sure: bool) {
-		let Some(i) = self.secili else { return };
-		if let Some((bas, son)) = self.audio.as_ref().and_then(|ses| {
-			let (bas, son) = ses.secim.filter(|(bas, son)| son > bas)?;
-			Some((ornek_ms(bas, ses.rate), ornek_ms(son, ses.rate)))
-		}) {
-			self.satirlari_duzenle(vec![i], "Zaman işlendi", |_, satir| { satir.bas = bas; satir.son = son; });
-			if let Some(ses) = self.audio.as_mut() { ses.secim = None; }
-		}
+		let Some(i) = self.secili.filter(|&i| i < self.rows.len()) else { return };
+		self.sesle(|app, ses| { app.ses_zamanini_tazele(ses); app.ses_zamanini_isle(ses); });
 		if !ilerle.unwrap_or_else(|| ayarlar::acik("Audio/Next Line on Commit")) { return; }
 		let bitis = self.satir_al(i).son;
 		self.satira_git(1, true);
 		let Some(yeni) = self.secili.filter(|&yeni| yeni != i) else { return };
-		// Zamanı verilmemiş satır önceki satırın sonundan başlar.
+		// Zamanı verilmemiş satıra önceki satırın sonundan başlayan bir öneri konur.
 		if varsayilan_sure || self.satir_al(yeni).son == 0 {
 			let sure = ayarlar::sayi("Timing/Default Duration");
-			self.satirlari_duzenle(vec![yeni], "Varsayılan süre verildi", |_, satir| { satir.bas = bitis; satir.son = bitis + sure; });
+			self.sesle(|app, ses| { app.ses_zamanini_tazele(ses); ses.zaman.ayarla(bitis, bitis + sure); });
 		}
 	}
 
 	pub(super) fn sesi_satira_kaydir(&mut self) {
-		let Some((bas, son)) = self.ses_araligi(false) else { return };
-		let Some(ses) = self.audio.as_mut() else { return };
-		if bas >= ses.d0 && son <= ses.d0 + ses.adet { return; }
-		let bosluk = ((ses.adet - (son - bas)) / 2).max(ses.adet / 10);
-		ses.d0 = (bas - bosluk).clamp(0, (ses.toplam - ses.adet).max(0));
+		if let Some(ses) = self.audio.as_mut() { ses.gosterge.kaydir = true; }
 	}
 
 	fn ses_kaydir(&mut self, yon: i64) {
 		if let Some(ses) = self.audio.as_mut() {
-			ses.d0 = (ses.d0 + yon * (ses.adet / 4).max(1)).clamp(0, (ses.toplam - ses.adet).max(0));
+			let adim = 128.0 * f64::from(ses.rate) / crate::audio_timing::saniye_pikseli(ayarlar::sayi("Audio/Zoom/Horizontal"));
+			ses.d0 = (ses.d0 + yon * adim as i64).clamp(0, (ses.toplam - ses.adet).max(0));
 		}
 	}
 
@@ -1456,7 +1461,7 @@ impl GridApp {
 	}
 
 	fn ses_klibi_kaydet(&mut self) {
-		let Some((bas, son)) = self.ses_araligi(false).filter(|(bas, son)| son > bas) else {
+		let Some((bas, son)) = self.ses_araligi().filter(|(bas, son)| son > bas) else {
 			self.note = "Kaydedilecek ses aralığını ya da satırı seç".into();
 			return;
 		};

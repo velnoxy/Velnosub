@@ -59,6 +59,9 @@ pub(super) fn renk(ad: &str) -> Option<Color32> {
 	(deger != oku(ad, true)).then(|| renk_coz(&deger)).flatten()
 }
 
+/// Kullanıcının rengi ya da Aegisub varsayılanı; arka planı da Aegisub'dan gelen yerler için.
+pub(super) fn asil_renk(ad: &str) -> Color32 { renk_coz(&oku(ad, false)).unwrap_or(Color32::GRAY) }
+
 pub(super) fn yaz(ad: &str, deger: &str) -> Result<(), String> {
 	ONBELLEK.with(|bellek| bellek.borrow_mut().clear());
 	let ad = CString::new(ad).map_err(|hata| hata.to_string())?;
@@ -108,6 +111,8 @@ const YAKINLIKLAR: &[(&str, &str)] = &[
 	("1", "%25"), ("3", "%50"), ("5", "%75"), ("7", "Sığdır"), ("9", "%125"), ("11", "%150"), ("15", "%200"),
 ];
 
+const SES_RENKLERI: &[(&str, &str)] = &[("Green", "Yeşil"), ("Icy Blue", "Buz mavisi")];
+
 type Bolum = (&'static str, &'static [Alan]);
 
 const SAYFALAR: &[(&str, &[Bolum])] = &[
@@ -148,6 +153,10 @@ const SAYFALAR: &[(&str, &[Bolum])] = &[
 			alan("Audio/Auto/Scroll", "Seçilen satıra otomatik kaydır", Mantik),
 			alan("Audio/Snap/Enable", "Sınırları ana karelere yapıştır", Mantik),
 			alan("Audio/Snap/Distance", "Yapışma uzaklığı", Tam(0, 25, " px")),
+			alan("Audio/Lock Scroll on Cursor", "Çalarken görünüm imleci izlesin", Mantik),
+			alan("Audio/Auto/Focus", "Fare üstüne gelince odaklan", Mantik),
+			alan("Audio/Drag Timing", "Boş yerden sürükleyerek zamanla", Mantik),
+			alan("Audio/Start Drag Sensitivity", "Sınırı tutma uzaklığı", Tam(1, 15, " px")),
 			alan("Audio/Auto/Commit", "Zaman değişikliğini hemen işle", Mantik),
 			alan("Audio/Next Line on Commit", "İşledikten sonra sonraki satıra geç", Mantik),
 			alan("Audio/Plays When Stepping Video", "Kare ilerletirken sesi çal", Mantik),
@@ -158,6 +167,10 @@ const SAYFALAR: &[(&str, &[Bolum])] = &[
 			alan("Audio/Spectrum", "Sesi spektrum olarak aç", Mantik),
 			alan("Audio/Display/Draw/Keyframes in Dialogue Mode", "Ana kareleri göster", Mantik),
 			alan("Audio/Display/Draw/Video Position", "Video konumunu göster", Mantik),
+			alan("Audio/Display/Draw/Cursor Time", "İmlecin zamanını göster", Mantik),
+			alan("Audio/Display/Draw/Seconds", "Saniye çizgilerini göster", Mantik),
+			alan("Audio/Display/Draw/Inactive Comments", "Yorum satırlarını da göster", Mantik),
+			alan("Audio/Line Boundaries Thickness", "Satır sınırı kalınlığı", Tam(1, 5, " px")),
 			alan("Audio/Inactive Lines Display Mode", "Diğer satırların sınırları",
 				Secim(&[("0", "Gösterme"), ("1", "Önceki satır"), ("2", "Önceki ve sonraki"), ("3", "Tüm satırlar")])),
 		]),
@@ -228,6 +241,9 @@ const SAYFALAR: &[(&str, &[Bolum])] = &[
 			alan("Colour/Subtitle/Syntax/Error", "Hata", Renk),
 		]),
 		("Ses", &[
+			alan("Colour/Audio Display/Spectrum", "Spektrum renkleri", Secim(SES_RENKLERI)),
+			alan("Colour/Audio Display/Waveform", "Dalga renkleri", Secim(SES_RENKLERI)),
+			alan("Colour/Audio Display/Seconds Line", "Saniye çizgileri", Renk),
 			alan("Colour/Audio Display/Line boundary Start", "Satır başı", Renk),
 			alan("Colour/Audio Display/Line boundary End", "Satır sonu", Renk),
 			alan("Colour/Audio Display/Line Boundary Inactive Line", "Diğer satırlar", Renk),

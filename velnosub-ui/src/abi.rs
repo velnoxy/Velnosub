@@ -75,7 +75,6 @@ mod ikon {
 	pub const SOL: &str = "\u{e5cb}";
 	pub const SAG: &str = "\u{e5cc}";
 	pub const SATIR_CAL: &str = "\u{e039}";
-	pub const IMLEC_CAL: &str = "\u{e089}";
 	pub const ONCE: &str = "\u{e05b}";
 	pub const SONRA: &str = "\u{e058}";
 	pub const SONA_KADAR: &str = "\u{e31c}";
@@ -111,6 +110,7 @@ pub(crate) mod komutlar;
 mod pencereler;
 mod cozucu;
 mod paneller;
+mod ses;
 mod perspektif;
 
 use gorsel::{TasiUc, VektorKip};
@@ -1301,6 +1301,9 @@ pub struct AudioSection {
 	// Satır başı/sonu tutamaçlarının sürükleme sırasındaki geçici konumu.
 	tut_bas: Option<i64>,
 	tut_son: Option<i64>,
+	/// Masaüstü: işlenmeyi bekleyen satır sınırları ve görüntü durumu.
+	zaman: crate::audio_timing::Zamanlama,
+	gosterge: ses::Gosterge,
 }
 
 fn audio_peaks_cek(
@@ -4968,6 +4971,8 @@ impl GridApp {
 			surukleme: None,
 			tut_bas: None,
 			tut_son: None,
+			zaman: Default::default(),
+			gosterge: ses::Gosterge::yeni(),
 		});
 		self.note = format!("ses açıldı: {toplam} örnek · {rate} Hz · {ch} kanal");
 		if let Some(yol) = self.audio.as_ref().map(|ses| ses.path.clone()) { self.son_kullanilana_ekle("ses", &yol); }
@@ -6777,12 +6782,12 @@ impl GridApp {
 		}
 	}
 
-	fn ses_icerik(&mut self, ui: &mut egui::Ui, mobil: bool, kompakt: bool) {
+	fn ses_icerik(&mut self, ui: &mut egui::Ui, mobil: bool) {
 		// Ses paneli durumu `self.audio` içinde; satır zamanı yazımı ve video
 		// fps'i için `self`e de erişmek gerektiğinden kol geçici olarak alınır.
 		if !mobil { self.ses_paneli(ui); return; }
 		let Some(mut a) = self.audio.take() else { return };
-		self.ses_govde(ui, &mut a, mobil, kompakt);
+		self.ses_govde(ui, &mut a);
 		self.audio = Some(a);
 	}
 
@@ -6790,13 +6795,8 @@ impl GridApp {
 		&mut self,
 		ui: &mut egui::Ui,
 		a: &mut AudioSection,
-		mobil: bool,
-		kompakt: bool,
 	) {
-		if mobil && !kompakt {
-			ui.add_space(4.0);
-		}
-		let hedef = if mobil { 44.0 } else if kompakt { 18.0 } else { 24.0 };
+		ui.add_space(4.0);
 		let satir_zaman = self
 			.secili
 			.and_then(|i| self.rows.get(i).map(|r| (i, r.bas.clone(), r.son.clone())))
@@ -6808,23 +6808,10 @@ impl GridApp {
 				.request_repaint_after(std::time::Duration::from_millis(33));
 		}
 
-		// Masaüstünün düğmeleri `ses_paneli`nde, dalganın altındadır.
-		if !mobil {
-		} else if kompakt {
-			self.ses_kompakt_cubuk(ui, a, hedef);
-		} else {
-			self.ses_arac_cubugu(ui, a, mobil, hedef, satir_zaman);
-		}
+		self.ses_arac_cubugu(ui, a, 44.0, satir_zaman);
 
 		let genislik = ui.available_width().max(1.0);
-		// Masaüstünde şerit panelin kalanını doldurur; sabit yükseklik panelden
-		// taşınca dalganın altı ve spektrumun alçak frekansları kesiliyordu.
-		let kalan = ui.clip_rect().bottom() - ui.cursor().top() - 14.0 - 2.0 * ui.spacing().item_spacing.y;
-		let yuk = match (mobil, kompakt) {
-			(true, true) => 24.0,
-			(true, false) => 104.0,
-			(false, _) => kalan.max(24.0),
-		};
+		let yuk = 104.0;
 		let (rul, rul_yanit) = ui.allocate_exact_size(
 			egui::vec2(genislik, 14.0),
 			egui::Sense::click_and_drag(),
@@ -7049,8 +7036,7 @@ impl GridApp {
 		let mut spek_cizildi = false;
 		if a.mod_ == SesMod::Spektrum {
 			let cols = ((genislik * 0.5).round() as i32).clamp(1, 192);
-			let rows = if kompakt || yuk < 40.0 { 32 } else { 96 };
-			if ses_spek_hazirla(ui.ctx(), a, cols, rows) {
+			if ses_spek_hazirla(ui.ctx(), a, cols, 96) {
 				spek_cizildi = true;
 			}
 		}
@@ -7160,8 +7146,7 @@ impl GridApp {
 			}
 		}
 
-		if !mobil { self.karaoke_sinirlari(ui, a.rate, dik, &g); }
-		if mobil && !kompakt {
+		{
 			ui.add_space(2.0);
 			ui.horizontal_wrapped(|h| {
 				match a.secim {
@@ -7179,11 +7164,9 @@ impl GridApp {
 					h.label("satır seç");
 				}
 			});
-			if mobil {
-				ui.label(RichText::new(&a.info).weak());
-				ui.label(RichText::new(&a.ses_durum).weak());
-			}
-			if mobil && (a.secim.is_none() || satir_zaman.is_none()) {
+			ui.label(RichText::new(&a.info).weak());
+			ui.label(RichText::new(&a.ses_durum).weak());
+			if a.secim.is_none() || satir_zaman.is_none() {
 				ui.label(
 					RichText::new(
 						"Başlat/Bitir için dalgada seçim yap ve grid'den satır seç.",
@@ -7197,18 +7180,6 @@ impl GridApp {
 						.color(egui::Color32::from_rgb(220, 120, 90)),
 				);
 			}
-		} else if let Some(e) = &a.spek_hata {
-			ui.label(
-				RichText::new(format!("spektrum: {e}"))
-					.color(egui::Color32::from_rgb(220, 120, 90)),
-			);
-		} else if a.ses_durum.starts_with("oynatma olmadı")
-			|| a.ses_durum.starts_with("dalga okunamadı")
-		{
-			ui.label(
-				RichText::new(a.ses_durum.clone())
-					.color(egui::Color32::from_rgb(220, 120, 90)),
-			);
 		}
 		// Oynatma bu karede araç çubuğundan başladıysa yukarıdaki erken
 		// istek kaçırılır; kare sonunda da iste.
@@ -7253,70 +7224,11 @@ impl GridApp {
 		cikti
 	}
 
-	/// Kompakt Aegisub ses şeridi: tek satır + 24 pt dalga; durum etiketi yok.
-	fn ses_kompakt_cubuk(
-		&mut self,
-		ui: &mut egui::Ui,
-		a: &mut AudioSection,
-		hedef: f32,
-	) {
-		let gen = ui.available_width().max(1.0);
-		let capa = gen * 0.5;
-		ui.horizontal(|h| {
-			if h
-				.add(egui::Button::new(ikon::PLAY).min_size(egui::vec2(24.0, hedef)))
-				.clicked()
-			{
-				self.ses_imlecten_oynat(a);
-			}
-			if h
-				.add(egui::Button::new(ikon::STOP).min_size(egui::vec2(24.0, hedef)))
-				.clicked()
-			{
-				self.ses_durdur(a);
-			}
-			let mod_ad = if a.mod_ == SesMod::Dalga { "Dalga" } else { "Spek" };
-			if h
-				.add(egui::Button::new(mod_ad).min_size(egui::vec2(0.0, hedef)))
-				.clicked()
-			{
-				a.mod_ = if a.mod_ == SesMod::Dalga {
-					SesMod::Spektrum
-				} else {
-					SesMod::Dalga
-				};
-			}
-			if h
-				.add(egui::Button::new("−").min_size(egui::vec2(22.0, hedef)))
-				.clicked()
-			{
-				let mut g = ses_gorunum(a, gen);
-				crate::audio_timing::zoom_merkez(&mut g, 0.5, capa, a.toplam);
-				ses_gorunum_uygula(a, g);
-			}
-			if h
-				.add(egui::Button::new("+").min_size(egui::vec2(22.0, hedef)))
-				.clicked()
-			{
-				let mut g = ses_gorunum(a, gen);
-				crate::audio_timing::zoom_merkez(&mut g, 2.0, capa, a.toplam);
-				ses_gorunum_uygula(a, g);
-			}
-			if h
-				.add(egui::Button::new("Büyüt").min_size(egui::vec2(0.0, hedef)))
-				.clicked()
-			{
-				self.ses_win = true;
-			}
-		});
-	}
-
-	/// Tam ses araç çubuğu (masaüstü, mobil sekme ve zamanlama penceresi).
+	/// Mobil sekmenin ses araç çubuğu.
 	fn ses_arac_cubugu(
 		&mut self,
 		ui: &mut egui::Ui,
 		a: &mut AudioSection,
-		_mobil: bool,
 		hedef: f32,
 		satir: Option<(usize, i64, i64)>,
 	) {
@@ -7469,7 +7381,7 @@ impl GridApp {
 				a.konum = p;
 				a.imlec = p.clamp(0, a.toplam);
 			}
-			if d == 0 && a.takip {
+			if d == 0 && a.takip && !self.ek.masaustu {
 				// Sayfa %80'i: her karede yeniden hesaplamak yerine ancak
 				// oynatma başı görünür aralıktan çıkınca kaydır.
 				let sag = a.d0.saturating_add(a.adet);
@@ -7510,6 +7422,7 @@ impl GridApp {
 			return;
 		}
 		paneller::ses_duzeyini_yukle();
+		a.gosterge.calinan_son = None;
 		let rc = unsafe { velnosub_abi_audio_play(a.handle, bas, son - bas) };
 		if rc == 0 {
 			a.oynatma_denendi = true;
@@ -8611,7 +8524,7 @@ impl GridApp {
 						if ui.button("Karaoke…").clicked() { self.open_karaoke_dialog(); }
 						if ui.button("Zamanlamayı düzelt…").clicked() { self.open_timing_processor(); }
 					});
-					self.ses_icerik(ui, true, false);
+					self.ses_icerik(ui, true);
 				});
 			}
 			Sekme::Dizgi => {
@@ -9498,7 +9411,7 @@ impl GridApp {
 				});
 				self.classic_pane(workbench, "classic-audio", audio, |app, ui| {
 					if app.audio.is_some() {
-						app.ses_icerik(ui, false, b.ses_yuk < 120.0);
+						app.ses_icerik(ui, false);
 					} else if ui.button("Ses aç…").clicked() {
 						app.tarayici_ac(SecimTur::Ses);
 					}
@@ -9519,7 +9432,7 @@ impl GridApp {
 			let height = (ui.available_height() * 0.42).min(150.0);
 			Panel::top("fluent-audio").exact_size(height).show(ui, |audio| {
 				ScrollArea::vertical().id_salt("fluent-waveform").max_height(height).show(audio, |audio| {
-					self.ses_icerik(audio, false, true);
+					self.ses_icerik(audio, false);
 				});
 			});
 		}
@@ -9758,7 +9671,7 @@ impl eframe::App for GridApp {
 				))
 				.min_width(340.0)
 				.show(ui.ctx(), |p| {
-					self.ses_icerik(p, false, false);
+					self.ses_icerik(p, false);
 				});
 			// "Küçült" içeride `ses_win`i kapatır; X ise `acik`ı.
 			self.ses_win = acik && self.ses_win;
@@ -10002,7 +9915,6 @@ mod tests {
 			println!("OLCUM arayüz karesi (video + {ad}): orta {orta:.1} en çok {en_cok:.1} ms");
 			let mut sureler: Vec<f64> = (0..30).map(|i| {
 				let ses = app.audio.as_mut().unwrap();
-				ses.adet = 10 * 48_000;
 				ses.d0 = i * 48_000;
 				kare(&mut app)
 			}).collect();

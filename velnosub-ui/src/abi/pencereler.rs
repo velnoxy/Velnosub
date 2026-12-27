@@ -254,7 +254,6 @@ impl GridApp {
 		let ilk = self.ek.son_aktif.is_none();
 		self.ek.son_aktif = aktif;
 		if aktif.is_none() { return; }
-		if let Some(ses) = self.audio.as_mut() { ses.secim = None; }
 		if ayarlar::acik("Audio/Auto/Scroll") { self.sesi_satira_kaydir(); }
 		let oynuyor = self.video.as_ref().is_some_and(|video| video.oynat);
 		if !ilk && !oynuyor && ayarlar::acik("Video/Subtitle Sync") { self.satir_ucuna_git(ctx, true); }

@@ -32,7 +32,7 @@ const ARAC_CUBUGU: &[Oge] = &[
 const SES_CUBUGU: &[Oge] = &[
 	Some((ikon::SOL, "grid/line/prev")), Some((ikon::SAG, "grid/line/next")), None,
 	Some((ikon::PLAY, "audio/play/selection")), Some((ikon::SATIR_CAL, "audio/play/line")),
-	Some((ikon::IMLEC_CAL, "audio/play/current")), Some((ikon::STOP, "audio/stop")), None,
+	Some((ikon::STOP, "audio/stop")), None,
 	Some((ikon::ONCE, "audio/play/selection/before")), Some((ikon::SONRA, "audio/play/selection/after")),
 	Some((ikon::BASA, "audio/play/selection/begin")), Some((ikon::SONA, "audio/play/selection/end")),
 	Some((ikon::SONA_KADAR, "audio/play/to_end")), None,
@@ -111,10 +111,21 @@ fn ipucu_kutusu(ui: &egui::Ui, yer: egui::Pos2, metin: &str, vurgu: std::ops::Ra
 	});
 }
 
-fn ayar_yaz(ad: &str, deger: i64) { let _ = ayarlar::yaz(ad, &deger.to_string()); }
+pub(super) fn ayar_yaz(ad: &str, deger: i64) { let _ = ayarlar::yaz(ad, &deger.to_string()); }
 
 /// Aegisub'ın kaydırıcı eğrisi: 50 = olduğu gibi, küpü alınır.
 fn egri(deger: i64) -> f32 { (deger as f32 / 50.0).powi(3) }
+
+/// Dikey yakınlaştırmayı, bağlıysa ses düzeyini de değiştirir.
+pub(super) fn dikey_yakinligi_yaz(deger: i64) {
+	let deger = deger.clamp(1, 100);
+	ayar_yaz("Audio/Zoom/Vertical", deger);
+	if ayarlar::acik("Audio/Link") {
+		ayar_yaz("Audio/Volume", deger.min(50));
+		#[cfg(windows)]
+		ses_duzeyi(deger.min(50));
+	}
+}
 
 /// Dalga ve spektrumun dikey büyütmesi.
 pub(super) fn dikey_oran() -> f32 { egri(ayarlar::sayi("Audio/Zoom/Vertical")).max(0.001) }
@@ -313,7 +324,7 @@ impl GridApp {
 		};
 		let mut alan = cocuk(ui, "ses-dalga", kutu(0.0, 0.0, genislik - KAYDIRICI, dalga));
 		if let Some(mut ses) = self.audio.take() {
-			self.ses_govde(&mut alan, &mut ses, false, false);
+			self.ses_gostergesi(&mut alan, &mut ses);
 			self.audio = Some(ses);
 		}
 		self.ses_kaydiricilari(&mut cocuk(ui, "ses-kaydirici", kutu(genislik - KAYDIRICI + 3.0, 0.0, KAYDIRICI - 3.0, dalga)), dalga);
@@ -323,9 +334,10 @@ impl GridApp {
 		let mut alan = cocuk(ui, "ses-arac", kutu(0.0, dalga + serit + 3.0, genislik, arac.max(26.0) + 60.0));
 		let yeni = alan.horizontal_wrapped(|ui| {
 			self.komut_dugmeleri(ui, SES_CUBUGU, 23.0);
-			if let Some((bas, son, hiz)) = self.audio.as_ref().and_then(|ses| ses.secim.map(|(bas, son)| (bas, son, ses.rate))) {
-				let (bas, son) = (ornek_ms(bas, hiz), ornek_ms(son, hiz));
-				ui.label(RichText::new(format!(" {} – {} ({} ms)", ms_ass(bas), ms_ass(son), son - bas)).weak());
+			let zaman = self.audio.as_ref().map(|ses| &ses.zaman).filter(|zaman| zaman.degisti());
+			if let Some((bas, son)) = zaman.and_then(|zaman| zaman.aralik()) {
+				ui.label(RichText::new(format!(" {} – {} · işlenmedi", ms_ass(bas), ms_ass(son))).color(ui.visuals().warn_fg_color))
+					.on_hover_text("Değişiklik, işleyince (G) satıra yazılır; işlemeden satır değiştirirsen bırakılır.");
 			}
 		}).response.rect.height();
 		if (yeni - arac).abs() > 0.5 {
@@ -337,7 +349,7 @@ impl GridApp {
 
 	/// Yatay yakınlaştırma, dikey yakınlaştırma, ses düzeyi ve son ikisini bağlayan düğme.
 	fn ses_kaydiricilari(&mut self, ui: &mut egui::Ui, yukseklik: f32) {
-		let Some(ses) = self.audio.as_mut() else { return };
+		if self.audio.is_none() { return; }
 		ui.spacing_mut().item_spacing = egui::vec2(1.0, 0.0);
 		ui.spacing_mut().slider_width = (yukseklik - 22.0).max(20.0);
 		ui.spacing_mut().interact_size = egui::vec2(20.0, 20.0);
@@ -347,16 +359,13 @@ impl GridApp {
 		let (eski_dikey, eski_duzey) = (dikey, duzey);
 		let mut birakildi = false;
 		ui.horizontal(|ui| {
-			let mut yatay = crate::audio_timing::yakinlik(ses.adet, ses.toplam);
-			let yanit = ui.add(egui::Slider::new(&mut yatay, 0.0..=100.0).vertical().show_value(false))
-				.on_hover_text("Yatay yakınlaştırma (çift tık: tamamı)");
-			if yanit.double_clicked() { ses.d0 = 0; ses.adet = ses.toplam.max(1); }
-			else if yanit.changed() {
-				let carpan = ses.adet as f64 / crate::audio_timing::yakinlik_adedi(yatay, ses.toplam) as f64;
-				let mut gorunum = ses_gorunum(ses, 1000.0);
-				crate::audio_timing::zoom_merkez(&mut gorunum, carpan, 500.0, ses.toplam);
-				ses_gorunum_uygula(ses, gorunum);
-			}
+			let eski = ayarlar::sayi("Audio/Zoom/Horizontal");
+			let mut yatay = eski;
+			let yanit = ui.add(egui::Slider::new(&mut yatay, -50..=30).vertical().show_value(false))
+				.on_hover_text(format!("Yatay yakınlaştırma: saniyede {:.0} piksel (çift tık: %100)", crate::audio_timing::saniye_pikseli(eski)));
+			if yanit.double_clicked() { yatay = 0; birakildi = true; }
+			birakildi |= yanit.drag_stopped() || (yanit.changed() && !yanit.dragged());
+			if yatay != eski { ayar_yaz("Audio/Zoom/Horizontal", yatay); }
 			let yanit = ui.add(egui::Slider::new(&mut dikey, 0..=100).vertical().show_value(false))
 				.on_hover_text(format!("Dikey yakınlaştırma: ×{:.1} (çift tık: ×1)", egri(dikey)));
 			if yanit.double_clicked() { dikey = 50; birakildi = true; }
