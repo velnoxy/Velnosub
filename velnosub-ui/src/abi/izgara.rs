@@ -1,7 +1,7 @@
 //! Altyazı satır listesi: Aegisub seçim kuralları, gruplar, etiket gizleme,
 //! CPS sütunu ve ayarlardaki renkler.
 
-use super::komutlar::{Komut, KOMUTLAR};
+use super::komutlar::{komut_bul, Komut};
 use super::*;
 use crate::islemler;
 
@@ -19,8 +19,10 @@ const SAG_TIK: &[Option<&str>] = &[
 	Some("edit/line/comment"), Some("edit/line/delete"),
 ];
 
-const SUTUNLAR: [(&str, f32); 12] = [
-	("#", 50.0), ("Katman", 56.0), ("Başlangıç", 87.0), ("Bitiş", 87.0), ("CPS", 40.0),
+const SUTUN: usize = 13;
+/// Sıra Aegisub ile aynıdır; `Subtitle/Grid/Column` bu sırayla yazılır.
+const SUTUNLAR: [(&str, f32); SUTUN] = [
+	("#", 50.0), (">", 24.0), ("Katman", 56.0), ("Başlangıç", 87.0), ("Bitiş", 87.0), ("CPS", 40.0),
 	("Stil", 94.0), ("Oyuncu", 84.0), ("Efekt", 80.0), ("Sol", 40.0),
 	("Sağ", 40.0), ("Dikey", 48.0), ("Metin", 220.0),
 ];
@@ -43,13 +45,21 @@ fn sag_tik_etiketi(komut: &Komut) -> String {
 	}
 }
 
-fn komut_bul(kimlik: &str) -> Option<&'static Komut> { KOMUTLAR.iter().find(|komut| komut.kimlik == kimlik) }
+/// Görünen sütunlar (`Subtitle/Grid/Column`); listede olmayan sütun açıktır.
+fn acik_sutunlar() -> [bool; SUTUN] {
+	let kayit = ayarlar::metin("Subtitle/Grid/Column");
+	let mut acik = [true; SUTUN];
+	for (sutun, deger) in acik.iter_mut().zip(kayit.lines()) { *sutun = deger != "0"; }
+	acik[SUTUN - 1] = true; // Metin gizlenmez.
+	acik
+}
 
 /// Satırın hücrelerini çizer; `renkler` hücre başına yazı rengidir.
-fn hucreler(ui: &egui::Ui, alan: egui::Rect, metinler: [&str; 12], renkler: [Color32; 12]) {
+fn hucreler(ui: &egui::Ui, alan: egui::Rect, metinler: [&str; SUTUN], renkler: [Color32; SUTUN], genislikler: &[f32; SUTUN]) {
 	let font = egui::TextStyle::Body.resolve(ui.style());
 	let mut sol = alan.left();
-	for (sira, ((_, genislik), metin)) in SUTUNLAR.into_iter().zip(metinler).enumerate() {
+	for (sira, (&genislik, metin)) in genislikler.iter().zip(metinler).enumerate() {
+		if genislik == 0.0 { continue; }
 		let genislik = if sira + 1 == SUTUNLAR.len() { alan.right() - sol } else { genislik };
 		let hucre = egui::Rect::from_min_size(egui::pos2(sol, alan.top()), egui::vec2(genislik, alan.height()));
 		ui.painter().with_clip_rect(ui.clip_rect().intersect(hucre.shrink2(egui::vec2(3.0, 0.0))))
@@ -171,7 +181,11 @@ impl GridApp {
 
 	fn classic_grid(&mut self, ui: &mut egui::Ui) {
 		let row_height = if cfg!(target_os = "android") { 31.0 } else { 24.0 };
-		let min_width: f32 = SUTUNLAR.iter().map(|sutun| sutun.1).sum();
+		let mut acik = acik_sutunlar();
+		let mut genislikler = std::array::from_fn::<f32, SUTUN, _>(|i| if acik[i] { SUTUNLAR[i].1 } else { 0.0 });
+		if self.ek.katlar.is_empty() { genislikler[1] = 0.0; } // Grup yoksa ok sütunu yer tutmaz.
+		let ok_alani = genislikler[0]..genislikler[0] + genislikler[1];
+		let min_width: f32 = genislikler.iter().sum();
 		let width = ui.available_width().max(min_width);
 		let gorsel = ui.visuals().clone();
 		let renk = |ad: &str, tema: Color32| ayarlar::renk(ad).unwrap_or(tema);
@@ -204,9 +218,16 @@ impl GridApp {
 		let mut komut: Option<&'static Komut> = None;
 		ScrollArea::horizontal().id_salt("classic-grid-columns").auto_shrink(false).show(ui, |ui| {
 			ui.set_min_width(width);
-			let (header, _) = ui.allocate_exact_size(egui::vec2(width, 24.0), egui::Sense::hover());
+			let (header, baslik_yaniti) = ui.allocate_exact_size(egui::vec2(width, 24.0), egui::Sense::click());
+			baslik_yaniti.context_menu(|ui| for i in 0..SUTUN - 1 {
+				let ad = match i { 0 => "Satır numarası", 1 => "Gruplar", _ => SUTUNLAR[i].0 };
+				if ui.checkbox(&mut acik[i], ad).changed() {
+					let kayit: Vec<&str> = acik.iter().map(|&acik| if acik { "1" } else { "0" }).collect();
+					if let Err(hata) = ayarlar::yaz("Subtitle/Grid/Column", &kayit.join("\n")).and_then(|()| ayarlar::kaydet()) { self.note = hata; }
+				}
+			});
 			ui.painter().rect_filled(header, 0, baslik);
-			hucreler(ui, header, SUTUNLAR.map(|sutun| sutun.0), [gorsel.text_color(); 12]);
+			hucreler(ui, header, SUTUNLAR.map(|sutun| sutun.0), [gorsel.text_color(); SUTUN], &genislikler);
 			if self.rows.is_empty() {
 				ui.label("Altyazı satırı yok");
 				return;
@@ -228,7 +249,7 @@ impl GridApp {
 						tiklanan = Some((i, tik_tuslari(ui)));
 						// Farklı satırlara art arda tıklama çift tık sayılmaz.
 						cift = response.double_clicked() && self.ek.capa == Some(i);
-						kat_tik = kat.is_some() && response.interact_pointer_pos().is_some_and(|yer| yer.x < rect.left() + 18.0);
+						kat_tik = kat.is_some() && response.interact_pointer_pos().is_some_and(|yer| ok_alani.contains(&(yer.x - rect.left())));
 					} else if response.secondary_clicked() && !selected {
 						tiklanan = Some((i, egui::Modifiers::NONE));
 					}
@@ -257,20 +278,18 @@ impl GridApp {
 					let yazi = if selected { secili_yazi } else if row.yorum { gorsel.weak_text_color() }
 						else if cakisiyor { cakisma } else { normal };
 					let cps = Self::karakter_ozeti(&row.text, son - bas).1;
-					let mut renkler = [yazi; 12];
-					if !row.yorum && !selected { if let Some(renk) = Self::cps_rengi(ui, cps) { renkler[4] = renk; } }
-					let number = match kat {
-						Some(kat) => format!("{} {}", if kat.kapali { "▶" } else { "▼" }, i + 1),
-						None => (i + 1).to_string(),
-					};
+					let mut renkler = [yazi; SUTUN];
+					if !row.yorum && !selected { if let Some(renk) = Self::cps_rengi(ui, cps) { renkler[5] = renk; } }
+					let number = (i + 1).to_string();
+					let ok = kat.map_or("", |kat| if kat.kapali { "▶" } else { "▼" });
 					let cps = if row.yorum || son <= bas { String::new() } else { format!("{cps:.0}") };
 					let layer = row.katman.to_string();
 					let [left, right, vertical] = row.kenarlar.map(|kenar| if kenar == 0 { String::new() } else { kenar.to_string() });
 					let metin = islemler::etiket_gizle(&row.text, etiket_kipi, &simge);
 					hucreler(ui, rect, [
-						&number, &layer, &row.bas, &row.son, &cps, &row.stil, &row.oyuncu, &row.etki,
+						&number, ok, &layer, &row.bas, &row.son, &cps, &row.stil, &row.oyuncu, &row.etki,
 						&left, &right, &vertical, &metin,
-					], renkler);
+					], renkler, &genislikler);
 					response.context_menu(|ui| for oge in SAG_TIK {
 						let Some(oge) = oge.map(komut_bul) else { ui.separator(); continue };
 						let Some(oge) = oge else { continue };

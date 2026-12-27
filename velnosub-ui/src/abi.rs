@@ -45,10 +45,62 @@ mod ikon {
 	pub const BOLD: &str = "\u{e238}";
 	pub const ITALIC: &str = "\u{e23f}";
 	pub const UNDERLINE: &str = "\u{e249}";
-	pub const STRIKE: &str = "\u{e23d}";
+	pub const STRIKE: &str = "\u{e257}";
 	pub const TUNE: &str = "\u{e429}";
 	pub const ARROW_BACK: &str = "\u{e5c4}";
 	pub const ARROW_FWD: &str = "\u{e5c8}";
+	pub const YENI: &str = "\u{e89c}";
+	pub const GIT: &str = "\u{e55c}";
+	pub const YAKIN: &str = "\u{e8ff}";
+	pub const UZAK: &str = "\u{e900}";
+	pub const BASA: &str = "\u{e5dc}";
+	pub const SONA: &str = "\u{e5dd}";
+	pub const BASI_AL: &str = "\u{ea77}";
+	pub const SONU_AL: &str = "\u{e9ba}";
+	pub const GORUNENLER: &str = "\u{e162}";
+	pub const SAHNE: &str = "\u{e02c}";
+	pub const KAREYE: &str = "\u{e3b4}";
+	pub const HIZALA: &str = "\u{ea0a}";
+	pub const OZELLIK: &str = "\u{e873}";
+	pub const EK: &str = "\u{e226}";
+	pub const FONT: &str = "\u{e167}";
+	pub const SAAT: &str = "\u{e8b5}";
+	pub const STIL_ASISTANI: &str = "\u{e41d}";
+	pub const CEVIRI: &str = "\u{e8e2}";
+	pub const COZUNURLUK: &str = "\u{e85b}";
+	pub const ZAMAN_DUZELT: &str = "\u{e425}";
+	pub const KANJI: &str = "\u{e02f}";
+	pub const YAZIM: &str = "\u{e8ce}";
+	pub const GIZLE: &str = "\u{e8f5}";
+	pub const SOL: &str = "\u{e5cb}";
+	pub const SAG: &str = "\u{e5cc}";
+	pub const SATIR_CAL: &str = "\u{e039}";
+	pub const IMLEC_CAL: &str = "\u{e089}";
+	pub const ONCE: &str = "\u{e05b}";
+	pub const SONRA: &str = "\u{e058}";
+	pub const SONA_KADAR: &str = "\u{e31c}";
+	pub const PAY_ON: &str = "\u{e020}";
+	pub const PAY_SON: &str = "\u{e01f}";
+	pub const ONAY: &str = "\u{e5ca}";
+	pub const OTO_ISLE: &str = "\u{e863}";
+	pub const OTO_SONRAKI: &str = "\u{ea50}";
+	pub const OTO_KAYDIR: &str = "\u{e8d4}";
+	pub const SPEKTRUM: &str = "\u{e1b8}";
+	pub const KARAOKE: &str = "\u{e029}";
+	pub const ARTI: &str = "\u{e1b7}";
+	pub const TASI: &str = "\u{e89f}";
+	pub const DONDUR_Z: &str = "\u{e41a}";
+	pub const DONDUR_XY: &str = "\u{e84d}";
+	pub const PERSPEKTIF: &str = "\u{e3ec}";
+	pub const OLCEK: &str = "\u{e56b}";
+	pub const KIRP: &str = "\u{e3be}";
+	pub const VEKTOR: &str = "\u{ebbb}";
+	pub const ACILIR: &str = "\u{e5c5}";
+	pub const YATAY: &str = "\u{e8ff}";
+	pub const DIKEY: &str = "\u{ea16}";
+	pub const DUZEY: &str = "\u{e050}";
+	pub const BAGLI: &str = "\u{e157}";
+	pub const BAGSIZ: &str = "\u{e16f}";
 }
 
 mod ayarlar;
@@ -57,6 +109,7 @@ mod gorsel;
 mod izgara;
 pub(crate) mod komutlar;
 mod pencereler;
+mod paneller;
 mod perspektif;
 
 use gorsel::{TasiUc, VektorKip};
@@ -525,7 +578,11 @@ impl VideoSection {
 			.selected_text(self.olcek_yuzdesi.map_or_else(|| "Sığdır".into(), |percent| format!("%{percent}")))
 			.show_ui(ui, |choices| {
 				choices.selectable_value(&mut self.olcek_yuzdesi, None, "Sığdır");
-				for percent in [25, 50, 75, 100, 125, 150, 200] {
+				let mut ozel = self.olcek_yuzdesi.unwrap_or(100);
+				if choices.add(egui::DragValue::new(&mut ozel).range(13..=300).prefix("Özel: %").update_while_editing(false)).changed() {
+					self.olcek_yuzdesi = Some(ozel);
+				}
+				for percent in (25..=300).step_by(25) {
 					choices.selectable_value(&mut self.olcek_yuzdesi, Some(percent), format!("%{percent}"));
 				}
 			})
@@ -547,6 +604,115 @@ impl VideoSection {
 			})
 			.response
 			.on_hover_text("En-boy oranı");
+	}
+
+	/// Aegisub'ın video altı düğmeleri: kare gezinme, oynatma, otomatik gitme,
+	/// zaman kutusu, satıra göre konum ve ölçek.
+	fn masaustu_denetimleri(&mut self, ui: &mut egui::Ui, compact: bool, ist: &mut VideoIstek) {
+		ui.horizontal_wrapped(|ui| {
+			let aralik = ui.spacing().item_spacing.x;
+			ui.spacing_mut().item_spacing.x = 1.0;
+			ui.spacing_mut().button_padding = egui::vec2(2.0, 1.0);
+			let dugme = |ui: &mut egui::Ui, simge: &str, ipucu: &str, etkin: bool, secili: bool| {
+				let yanit = ui.add_enabled(etkin, egui::Button::selectable(secili, RichText::new(simge).size(18.0)).min_size(egui::vec2(26.0, 26.0)))
+					.on_hover_text(ipucu).on_disabled_hover_text(ipucu);
+				yanit.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, etkin, ipucu));
+				yanit.clicked()
+			};
+			let yer = self.keyframes().partition_point(|&kare| kare < self.frame);
+			let onceki = yer.checked_sub(1).map(|i| self.keyframes()[i]);
+			let sonraki = self.keyframes().get(self.keyframes().partition_point(|&kare| kare <= self.frame)).copied();
+			let anakarede = self.keyframes().get(yer) == Some(&self.frame);
+			let mut hedef = None;
+			if dugme(ui, ikon::BASA, "Önceki ana kare", onceki.is_some(), false) { hedef = onceki; }
+			if dugme(ui, ikon::SOL, "Önceki kare", self.frame > 0, false) { hedef = Some(self.frame - 1); }
+			// Düğmeler yerini korur; satır kaysaydı sonraki tıklama yanlış yere düşerdi.
+			if self.oynat {
+				if dugme(ui, ikon::PAUSE, "Durdur", true, false) {
+					self.oynat = false;
+					self.son_tik = None;
+					ist.dur_istek = true;
+				}
+			} else if dugme(ui, ikon::PLAY, "Geçerli kareden videonun sonuna kadar oynat", true, false) {
+				let (bas, uzun) = self.tam_oynatma_penceresi();
+				self.oynatmayi_baslat(ist, ui.ctx(), bas, uzun);
+			}
+			if dugme(ui, ikon::SATIR_CAL, "Satırı oynat", !self.oynat, false) {
+				let (bas, son) = (ist.oyn_d0, ist.oyn_son);
+				self.oynatmayi_baslat(ist, ui.ctx(), bas, son - bas);
+			}
+			if dugme(ui, ikon::SAG, "Sonraki kare", self.frame + 1 < self.kareler, false) { hedef = Some(self.frame + 1); }
+			if dugme(ui, ikon::SONA, "Sonraki ana kare", sonraki.is_some(), false) { hedef = sonraki; }
+			if dugme(ui, ikon::BAGLI, "Seçilen satıra otomatik git", true, ayarlar::acik("Video/Subtitle Sync")) {
+				if let Err(hata) = ayarlar::cevir("Video/Subtitle Sync") { ist.v_hata = Some(hata); }
+			}
+			if let Some(kare) = hedef {
+				let eski = std::mem::replace(&mut self.frame, kare);
+				if let Err(hata) = self.cizim_cek(ui.ctx()) {
+					self.frame = eski;
+					ist.v_hata = Some(hata);
+				}
+			}
+			ui.spacing_mut().item_spacing.x = aralik;
+			// "h:mm:ss.mmm - kare"; ana karedeyken Aegisub gibi zemini boyanır.
+			let ms = i64::from(self.kare_zamani(self.frame));
+			let kutu = |ui: &mut egui::Ui, metin: String, vurgu: bool, ipucu: &str| {
+				let gorsel = ui.visuals();
+				let (zemin, yazi) = if vurgu { (gorsel.selection.bg_fill, gorsel.selection.stroke.color) } else { (gorsel.extreme_bg_color, gorsel.text_color()) };
+				egui::Frame::new().fill(zemin).stroke(gorsel.widgets.noninteractive.bg_stroke).corner_radius(3)
+					.inner_margin(egui::Margin::symmetric(4, 2))
+					.show(ui, |ui| ui.add(egui::Label::new(RichText::new(metin).monospace().color(yazi)).extend())).response.on_hover_text(ipucu);
+			};
+			kutu(ui, format!("{}{} - {}", ms_ass(ms), ms % 10, self.frame), anakarede,
+				if anakarede { "Zaman ve kare (ana kare)" } else { "Zaman ve kare" });
+			if let Some((bas, son)) = ist.satir_araligi {
+				kutu(ui, format!("{:+}ms; {:+}ms", ms - bas, ms - son), false, "Satırın başına ve sonuna uzaklık");
+			}
+			if !compact { self.olcek_secimi(ui, false); }
+		});
+	}
+
+	fn oynatma_adimi(&mut self, ui: &egui::Ui, ist: &mut VideoIstek) {
+		// P6.4: oynatma tick — fps-timer; kare başına bir decode; cihaz
+		// yeterli hızda değilse adım kendiliğinden yavaşlar (gerçek
+		// senkron yok: kare süresine göre ilerletme)
+		// P7.1: aegisub player — master saat duvar; birim = ms bekçisi;
+		// kare = (satir_bas + ms)·fps/1000; satır bitince otomatik dur
+		if self.oynat {
+			let simdi = std::time::Instant::now();
+			let dsms = self
+				.son_tik
+				.map_or(0.0f32, |s| {
+					simdi.duration_since(s).as_secs_f32() * 1000.0
+				});
+			self.son_tik = Some(simdi);
+			self.birim += dsms;
+			let hedef_ms = self.satir_bas as f64 + self.birim as f64;
+			let hedef = self.zamandaki_kare(hedef_ms as i64);
+			if hedef != self.frame {
+				self.frame = hedef;
+				// P6.5: kare-decode süresi ölçüyü — cihaz-hızı kanıtı
+				let t0 = std::time::Instant::now();
+				if let Err(e) = self.cizim_cek(ui.ctx()) {
+					ist.v_hata = Some(e);
+				}
+				self.coz_ms = t0.elapsed().as_millis() as u32;
+			}
+			if self.satir_uzun > 0 && self.birim >= self.satir_uzun as f32 {
+				// satır sonu — aegisub kuralı: otomatik dur (ses kesilir)
+				self.oynat = false;
+				self.son_tik = None;
+				ist.dur_istek = true;
+			} else {
+				let tık = if self.fps > 0.5 { 1.0 / self.fps } else { 0.125 };
+				ui.ctx()
+					.request_repaint_after(
+						std::time::Duration::from_secs_f64(
+							tık.clamp(0.033, 0.25),
+						),
+					);
+			}
+		}
 	}
 
 	fn kare_zamani(&self, frame: i32) -> i32 {
@@ -630,6 +796,14 @@ type ReadRow = unsafe extern "C" fn(
 	*mut std::ffi::c_void, *const c_char, *const c_char, *const c_char,
 	*const c_char, *const c_char, *const c_char, c_int, c_int, c_int, c_int, c_int, c_int,
 );
+
+unsafe extern "C" fn read_row_id(
+	kimlikler: *mut std::ffi::c_void, _: *const c_char, _: *const c_char, _: *const c_char,
+	_: *const c_char, _: *const c_char, _: *const c_char,
+	_: c_int, _: c_int, _: c_int, _: c_int, _: c_int, id: c_int,
+) {
+	(*kimlikler.cast::<Vec<c_int>>()).push(id);
+}
 
 unsafe extern "C" fn read_row(
 	rows: *mut std::ffi::c_void, start: *const c_char, end: *const c_char, text: *const c_char,
@@ -1096,7 +1270,7 @@ pub struct AudioSection {
 	takip: bool,
 	// Spektrum önbelleği: (d0, adet, sütun, satır) anahtarı + doku.
 	spek: Option<Vec<u8>>,
-	spek_anahtar: Option<(i64, i64, i32, i32)>,
+	spek_anahtar: Option<(i64, i64, i32, i32, u32)>,
 	spek_doku: Option<egui::TextureHandle>,
 	spek_hata: Option<String>,
 	// Dalga gövdesinde seçim sürüklemesinin çıpası (örnek).
@@ -1176,6 +1350,8 @@ fn ses_dalga_ciz(
 	};
 	let orta = dik.center().y;
 	let yarim = dik.height() * 0.5 - 2.0;
+	let buyut = paneller::dikey_oran();
+	let boy = |deger: i16| yarim * (f32::from(deger) / 32768.0 * buyut).clamp(-1.0, 1.0);
 	painter.line_segment(
 		[egui::pos2(dik.left(), orta), egui::pos2(dik.right(), orta)],
 		egui::Stroke::new(1.0, egui::Color32::from_gray(60)),
@@ -1184,8 +1360,8 @@ fn ses_dalga_ciz(
 	let kalem = egui::Stroke::new(1.0, egui::Color32::from_rgb(90, 180, 250));
 	for k in 0..minv.len() {
 		let x = dik.left() + adim * (k as f32 + 0.5);
-		let ymin = orta - yarim * (maxv[k] as f32 / 32768.0);
-		let ymax = orta - yarim * (minv[k] as f32 / 32768.0);
+		let ymin = orta - boy(maxv[k]);
+		let ymax = orta - boy(minv[k]);
 		painter.line_segment([egui::pos2(x, ymin), egui::pos2(x, ymax)], kalem);
 	}
 }
@@ -1200,7 +1376,9 @@ fn ses_spek_hazirla(
 ) -> bool {
 	let cols = cols.clamp(1, 192);
 	let rows = rows.clamp(1, 256);
-	let anahtar = (a.d0, a.adet, cols, rows);
+	// Değerler dB'dir (80 dB = 255); büyütme sabit bir kaymaya döner.
+	let kayma = 20.0 * paneller::dikey_oran().log10() / 80.0;
+	let anahtar = (a.d0, a.adet, cols, rows, kayma.to_bits());
 	if a.spek_anahtar == Some(anahtar) {
 		return a.spek_doku.is_some();
 	}
@@ -1235,7 +1413,7 @@ fn ses_spek_hazirla(
 	let mut pikseller = vec![egui::Color32::BLACK; ham.len()];
 	for col in 0..cols as usize {
 		for row in 0..rows as usize {
-			let v = ham[col * rows as usize + row] as f32 / 255.0;
+			let v = (ham[col * rows as usize + row] as f32 / 255.0 + kayma).clamp(0.0, 1.0);
 			// satır 0 = düşük frekans; görüntüde alta yerleşir (dikey çevir).
 			let pik = egui::Color32::from_rgb(
 				(255.0 * v).round() as u8,
@@ -1924,6 +2102,9 @@ pub struct GridApp {
 	handle: Option<c_int>,
 	rows: Vec<Row>,
 	source_rows: std::collections::HashMap<c_int, String>,
+	/// Çekirdek her belge kopyasında satırlara yeni kimlik verir; kopya
+	/// kimliğini satırın ilk kimliğine bağlar.
+	ilk_kimlik: std::collections::HashMap<c_int, c_int>,
 	#[cfg(windows)]
 	windows_close: bool,
 	path: Option<String>,
@@ -2268,10 +2449,10 @@ struct VideoIstek {
 	oyn_son: i64,
 	oyn_rate: i64,
 	oyn_toplam: i64,
+	/// Etkin satırın başı ve sonu (ms).
+	satir_araligi: Option<(i64, i64)>,
 }
 
-/// Klasik araç çubuğu girişi: ikon, etiket ve eylem.
-type AracEylem = (&'static str, &'static str, fn(&mut GridApp));
 
 impl GridApp {
 	/// config'i bir kez hazırla; `open` verilmişse dosyayı aç.
@@ -2328,6 +2509,7 @@ impl GridApp {
 			handle: None,
 			rows: Vec::new(),
 			source_rows: Default::default(),
+			ilk_kimlik: Default::default(),
 			#[cfg(windows)]
 			windows_close: false,
 			path: None,
@@ -2423,9 +2605,28 @@ impl GridApp {
 			self.note = last_error();
 			return;
 		}
+		for row in &mut rows {
+			if let Some(&ilk) = self.ilk_kimlik.get(&row.id) { row.id = ilk; }
+		}
 		self.rows = rows;
 		self.secili = self.secili.filter(|&i| i < self.rows.len());
 		self.katlari_oku();
+	}
+
+	/// Belgenin kopyasını alır (hata: negatif) ve satır kimliklerini eşler.
+	fn anlik_al(&mut self, h: c_int) -> c_int {
+		let kopya = unsafe { velnosub_abi_snapshot(h) };
+		if kopya < 0 { return kopya; }
+		let kimlikler = |h: c_int| {
+			let mut liste = Vec::<c_int>::new();
+			let sonuc = unsafe { velnosub_abi_read_rows(h, (&mut liste as *mut Vec<c_int>).cast(), read_row_id) };
+			(sonuc == 0).then_some(liste).unwrap_or_default()
+		};
+		for (eski, yeni) in kimlikler(h).into_iter().zip(kimlikler(kopya)) {
+			let ilk = self.ilk_kimlik.get(&eski).copied().unwrap_or(eski);
+			self.ilk_kimlik.insert(yeni, ilk);
+		}
+		kopya
 	}
 
 	fn belge_degisti(&self) -> bool {
@@ -2447,7 +2648,7 @@ impl GridApp {
 				return true;
 			}
 		}
-		let an = unsafe { velnosub_abi_snapshot(h) };
+		let an = self.anlik_al(h);
 		if an < 0 {
 			self.note = format!("geçmiş kaydedilemedi: {}", last_error());
 			return false;
@@ -2489,7 +2690,7 @@ impl GridApp {
 			self.note = "geçersiz font yolu".into();
 			return;
 		};
-		let snapshot = unsafe { velnosub_abi_snapshot(h) };
+		let snapshot = self.anlik_al(h);
 		if snapshot < 0 {
 			self.note = last_error();
 			return;
@@ -2522,7 +2723,8 @@ impl GridApp {
 			return;
 		};
 		match spellbook::Dictionary::new(aff, dic) {
-			Ok(dictionary) => {
+			Ok(mut dictionary) => {
+				Self::sozluk_ekini_kat(&mut dictionary);
 				self.dictionary = Some(dictionary);
 				self.note = "Sözlük yüklendi".into();
 			}
@@ -3083,7 +3285,7 @@ impl GridApp {
 
 	fn apply_document_edit(&mut self, label: &str, edit: impl FnOnce(c_int) -> Result<(), String>) -> bool {
 		let Some(h) = self.handle else { return false };
-		let draft = unsafe { velnosub_abi_snapshot(h) };
+		let draft = self.anlik_al(h);
 		if draft < 0 {
 			self.note = last_error();
 			return false;
@@ -3268,11 +3470,7 @@ impl GridApp {
 		}
 		if let Some((operation, value)) = action {
 			let KaraokeDialog { row, selected, .. } = state;
-			self.apply_document_edit("Karaoke zamanlaması güncellendi", |draft| {
-				if unsafe { velnosub_abi_karaoke_edit(draft, row as c_int, operation, selected as c_int, value) } == 0 {
-					Ok(())
-				} else { Err(last_error()) }
-			});
+			self.karaoke_islem(row, operation, selected, value);
 			if let Ok(updated) = self.read_karaoke(row, selected) {
 				state = updated;
 			}
@@ -4203,6 +4401,7 @@ impl GridApp {
 		if let Some(onceki) = self.handle.replace(h) {
 			unsafe { velnosub_abi_close(onceki) };
 		}
+		self.ilk_kimlik.clear();
 		self.yerles();
 		self.source_rows = self.rows.iter().map(|row| (row.id, row.text.clone())).collect();
 		self.secili = None;
@@ -4882,20 +5081,28 @@ impl GridApp {
 	}
 
 	/// Video panelinin üstündeki typeset girişi/araç çubuğu.
-	fn typeset_arac_cubugu(&mut self, ui: &mut egui::Ui) {
+	fn typeset_arac_cubugu(&mut self, ui: &mut egui::Ui, mobil: bool) {
 		if self.video.is_none() || self.secili.is_none() {
 			self.typeset = None;
 			return;
 		}
 		if let Some(t) = &self.typeset {
 			if Some(t.satir) != self.secili {
+				let (arac, kip) = (t.arac, t.vektor_kip);
 				self.typeset = None;
+				if !mobil {
+					// Aegisub: satır değişince araç açık kalır, yeni satırda sürer.
+					self.gorsel_arac(ui.ctx(), arac);
+					if let Some(t) = self.typeset.as_mut() { t.vektor_kip = kip; }
+				}
 			}
 		}
 		let aktif = self.typeset.is_some();
 		let arac = self.typeset.as_ref().map(|t| t.arac);
 		let sec = self.secili.unwrap();
 		let mut ters_degis = false;
+		// Masaüstünde araçlar videonun solunda; burada yalnız aracın seçenekleri durur.
+		if !mobil && !matches!(arac, Some(Arac::Clip | Arac::Vektor | Arac::Perspektif)) { return; }
 		ui.horizontal_wrapped(|su| {
 			if !aktif {
 				let b = su
@@ -4907,7 +5114,7 @@ impl GridApp {
 					self.typeset_basla(su.ctx(), sec);
 				}
 			} else {
-				su.label(RichText::new(format!("typeset · satır {}", sec + 1)).weak());
+				if mobil { su.label(RichText::new(format!("typeset · satır {}", sec + 1)).weak()); }
 				for (a, ad) in [
 					(Arac::Tasi, "Taşı"),
 					(Arac::Olcek, "Ölçek"),
@@ -4916,7 +5123,7 @@ impl GridApp {
 					(Arac::Vektor, "Vektör"),
 					(Arac::XY, "XY"),
 					(Arac::Perspektif, "Perspektif"),
-				] {
+				].into_iter().filter(|_| mobil) {
 					if su.selectable_label(arac == Some(a), ad).clicked() {
 						if let Some(t) = self.typeset.as_mut() {
 							t.arac_sec(a);
@@ -4948,7 +5155,7 @@ impl GridApp {
 						if t.vektor_kip != onceki { t.arac_sec(Arac::Vektor); }
 					}
 				}
-				if su.button(format!("{} kapat", ikon::CLOSE)).clicked() {
+				if mobil && su.button(format!("{} kapat", ikon::CLOSE)).clicked() {
 					self.typeset = None;
 				}
 			}
@@ -5122,6 +5329,7 @@ impl GridApp {
 		let (stil_fscx, stil_fscy) = self.satir_olcek(sec);
 		let n = gen * yuk * 4;
 		let satir_id = self.rows.get(sec).map_or(-1, |satir| satir.id);
+		let mut sag_tik = None;
 		let commit = {
 			let Some(t) = self.typeset.as_mut() else {
 				return;
@@ -5426,6 +5634,8 @@ impl GridApp {
 				ui.scope_id().with(("typeset", sec)),
 				egui::Sense::click_and_drag(),
 			);
+			// Vektör aracında sağ tık nokta siler.
+			if t.arac != Arac::Vektor { sag_tik = Some(resp.clone()); }
 			let p = resp
 				.interact_pointer_pos()
 				.or_else(|| ui.input(|i| i.pointer.interact_pos()))
@@ -6156,6 +6366,7 @@ impl GridApp {
 			}
 			out
 		};
+		if let Some(yanit) = sag_tik { self.video_sag_tik(&yanit); }
 		if let Some(yeni) = commit {
 			self.typeset_yay(sec, yeni);
 		}
@@ -6212,6 +6423,7 @@ impl GridApp {
 		});
 		self.note = match result {
 			Ok(()) => {
+				self.son_kullanilana_ekle(if times { "timecode" } else { "anakare" }, path);
 				if times { self.ek.zaman_yolu = path.into(); } else { self.ek.ana_kare_yolu = path.into(); }
 				if times { self.stop_timeline_playback(); }
 				"Video zaman dosyası yüklendi".into()
@@ -6319,6 +6531,11 @@ impl GridApp {
 				}
 			}
 		}
+		if alta {
+			v.masaustu_denetimleri(ui, compact, ist);
+			v.oynatma_adimi(ui, ist);
+			return;
+		}
 		let mut geri = egui::Button::new(format!("{} geri", ikon::SKIP_PREV));
 		let mut ileri = egui::Button::new(format!("ileri {}", ikon::SKIP_NEXT));
 		if mobil {
@@ -6384,77 +6601,30 @@ impl GridApp {
 					}
 				}
 			}
-			if alta {
-				// Aegisub zaman alanı: "h:mm:ss.mmm - kare" (kare 0'dan başlar).
-				let ms = i64::from(v.kare_zamani(v.frame));
-				if !compact { grup_sigdir(su, 380.0); }
-				su.add(egui::Label::new(RichText::new(format!("{}{} - {}", ms_ass(ms), ms % 10, v.frame)).monospace()).extend());
-				if !compact {
-					v.olcek_secimi(su, false);
-				}
-			} else {
-				su.label(RichText::new(format!(
-					"kare {}/{}",
-					v.frame + 1, v.kareler
-				)).weak());
-			}
+			su.label(RichText::new(format!(
+				"kare {}/{}",
+				v.frame + 1, v.kareler
+			)).weak());
 		});
-		if !compact && !alta {
+		if !compact {
 			ui.horizontal_wrapped(|controls| v.olcek_secimi(controls, true));
 		}
-		// P6.4: oynatma tick — fps-timer; kare başına bir decode; cihaz
-		// yeterli hızda değilse adım kendiliğinden yavaşlar (gerçek
-		// senkron yok: kare süresine göre ilerletme)
-		// P7.1: aegisub player — master saat duvar; birim = ms bekçisi;
-		// kare = (satir_bas + ms)·fps/1000; satır bitince otomatik dur
-		if v.oynat {
-			let simdi = std::time::Instant::now();
-			let dsms = v
-				.son_tik
-				.map_or(0.0f32, |s| {
-					simdi.duration_since(s).as_secs_f32() * 1000.0
-				});
-			v.son_tik = Some(simdi);
-			v.birim += dsms;
-			let hedef_ms = v.satir_bas as f64 + v.birim as f64;
-			let hedef = v.zamandaki_kare(hedef_ms as i64);
-			if hedef != v.frame {
-				v.frame = hedef;
-				// P6.5: kare-decode süresi ölçüyü — cihaz-hızı kanıtı
-				let t0 = std::time::Instant::now();
-				if let Err(e) = v.cizim_cek(ui.ctx()) {
-					ist.v_hata = Some(e);
-				}
-				v.coz_ms = t0.elapsed().as_millis() as u32;
-			}
-			if v.satir_uzun > 0 && v.birim >= v.satir_uzun as f32 {
-				// satır sonu — aegisub kuralı: otomatik dur (ses kesilir)
-				v.oynat = false;
-				v.son_tik = None;
-				ist.dur_istek = true;
-			} else {
-				let tık = if v.fps > 0.5 { 1.0 / v.fps } else { 0.125 };
-				ui.ctx()
-					.request_repaint_after(
-						std::time::Duration::from_secs_f64(
-							tık.clamp(0.033, 0.25),
-						),
-					);
-			}
-		}
+		v.oynatma_adimi(ui, ist);
 	}
 
 	fn video_icerik(&mut self, ui: &mut egui::Ui, mobil: bool, compact: bool) {
 		if !compact {
 			// Masaüstünde bu komutlar Video menüsündedir; satırı videoya kalır.
 			if mobil { self.video_metadata_menu(ui); }
-			self.typeset_arac_cubugu(ui);
+			self.typeset_arac_cubugu(ui, mobil);
 		}
 		// P7.1: aegisub player penceresi (aktif satır) — v-blok ÖNCESİNDEN
 		// hesap (self ödünç çakışması yok)
 		let (_oyn_bas, oyn_son, oyn_d0, oyn_rate, oyn_toplam) =
 			self.oynat_penceresi();
-		let mut ist = VideoIstek { oyn_son, oyn_d0, oyn_rate, oyn_toplam, ..Default::default() };
+		let satir_araligi = self.secili.and_then(|i| self.rows.get(i))
+			.and_then(|satir| Some((ass_ms(&satir.bas).ok()?, ass_ms(&satir.son).ok()?)));
+		let mut ist = VideoIstek { satir_araligi, oyn_son, oyn_d0, oyn_rate, oyn_toplam, ..Default::default() };
 		let mut aks_sec: Option<i64> = None;
 		if let Some(v) = self.video.as_mut() {
 			if v.dok.is_none() {
@@ -6556,7 +6726,11 @@ impl GridApp {
 							);
 						}
 					}
-					if !compact && !mobil && !editing && !self.ek.arti_gizli { self.arti_imlec(frame, rect, betik); }
+					if !compact && !mobil && !editing {
+						let yanit = frame.interact(rect, frame.scope_id().with("arti-imlec"), egui::Sense::click());
+						if !self.ek.arti_gizli { self.arti_imlec(frame, &yanit, rect, betik); }
+						self.video_sag_tik(&yanit);
+					}
 					if !compact && ayarlar::acik("Video/Overscan Mask") {
 						// Eylem güvenli alanının (%5) dışı kararır, yazı güvenli alanı (%10) çizgiyle görünür.
 						let ic = rect.shrink2(rect.size() * 0.05);
@@ -6652,6 +6826,7 @@ impl GridApp {
 	fn ses_icerik(&mut self, ui: &mut egui::Ui, mobil: bool, kompakt: bool) {
 		// Ses paneli durumu `self.audio` içinde; satır zamanı yazımı ve video
 		// fps'i için `self`e de erişmek gerektiğinden kol geçici olarak alınır.
+		if !mobil { self.ses_paneli(ui); return; }
 		let Some(mut a) = self.audio.take() else { return };
 		self.ses_govde(ui, &mut a, mobil, kompakt);
 		self.audio = Some(a);
@@ -6664,7 +6839,7 @@ impl GridApp {
 		mobil: bool,
 		kompakt: bool,
 	) {
-		if !kompakt {
+		if mobil && !kompakt {
 			ui.add_space(4.0);
 		}
 		let hedef = if mobil { 44.0 } else if kompakt { 18.0 } else { 24.0 };
@@ -6679,7 +6854,9 @@ impl GridApp {
 				.request_repaint_after(std::time::Duration::from_millis(33));
 		}
 
-		if kompakt {
+		// Masaüstünün düğmeleri `ses_paneli`nde, dalganın altındadır.
+		if !mobil {
+		} else if kompakt {
 			self.ses_kompakt_cubuk(ui, a, hedef);
 		} else {
 			self.ses_arac_cubugu(ui, a, mobil, hedef, satir_zaman);
@@ -6692,8 +6869,7 @@ impl GridApp {
 		let yuk = match (mobil, kompakt) {
 			(true, true) => 24.0,
 			(true, false) => 104.0,
-			(false, true) => kalan.clamp(24.0, 260.0),
-			(false, false) => (kalan - 24.0).clamp(48.0, 260.0),
+			(false, _) => kalan.max(24.0),
 		};
 		let (rul, rul_yanit) = ui.allocate_exact_size(
 			egui::vec2(genislik, 14.0),
@@ -6919,7 +7095,7 @@ impl GridApp {
 		let mut spek_cizildi = false;
 		if a.mod_ == SesMod::Spektrum {
 			let cols = ((genislik * 0.5).round() as i32).clamp(1, 192);
-			let rows = if kompakt { 32 } else { 96 };
+			let rows = if kompakt || yuk < 40.0 { 32 } else { 96 };
 			if ses_spek_hazirla(ui.ctx(), a, cols, rows) {
 				spek_cizildi = true;
 			}
@@ -7030,7 +7206,8 @@ impl GridApp {
 			}
 		}
 
-		if !kompakt {
+		if !mobil { self.karaoke_sinirlari(ui, a.rate, dik, &g); }
+		if mobil && !kompakt {
 			ui.add_space(2.0);
 			ui.horizontal_wrapped(|h| {
 				match a.secim {
@@ -7378,6 +7555,7 @@ impl GridApp {
 			self.note = "oynatma aralığı boş".into();
 			return;
 		}
+		paneller::ses_duzeyini_yukle();
 		let rc = unsafe { velnosub_abi_audio_play(a.handle, bas, son - bas) };
 		if rc == 0 {
 			a.oynatma_denendi = true;
@@ -8369,6 +8547,7 @@ impl GridApp {
 	}
 
 	fn mobil_cerceve(&mut self, ui: &mut egui::Ui) {
+		self.ek.masaustu = false;
 		let sekmeler = [
 			(Sekme::Altyazi, ikon::SUBTITLES, "Düzenle"),
 			(Sekme::Zamanlama, ikon::AUDIO, "Zamanla"),
@@ -8719,6 +8898,10 @@ impl GridApp {
 				self.menu_ciz(m, "Video");
 				m.separator();
 				self.son_kullanilan_menusu(m, "video");
+				if self.video.is_some() {
+					self.son_kullanilan_menusu(m, "timecode");
+					self.son_kullanilan_menusu(m, "anakare");
+				}
 			});
 			mb.menu_button("Ses", |m| {
 				self.menu_ciz(m, "Ses");
@@ -8785,6 +8968,10 @@ impl GridApp {
 		let mut yazi: Vec<Yazi> = Vec::new();
 		let mut hatalar: Vec<String> = Vec::new();
 		let hedef = if mobil { 44.0 } else { 0.0 };
+		let mut komut: Option<&'static str> = None;
+		let kenarlar_sabit = sat.kenarlar;
+		let (bas_sabit, son_sabit) = (sat.bas.clone(), sat.son.clone());
+		self.sozlugu_yukle();
 		ui.vertical(|ev| {
 			let touch_editor = mobil.then(|| {
 				ev.label(RichText::new("Altyazı metni").strong().color(ev.visuals().text_color()));
@@ -8892,8 +9079,8 @@ impl GridApp {
 					}
 				}
 				if fluent {
-					let ms_bas = ass_ms(&sat.bas).unwrap_or(0);
-					let mut sure_metni = ms_ass((ass_ms(&sat.son).unwrap_or(0) - ms_bas).max(0));
+					let ms_bas = ass_ms(&bas_sabit).unwrap_or(0);
+					let mut sure_metni = ms_ass((ass_ms(&son_sabit).unwrap_or(0) - ms_bas).max(0));
 					grup_sigdir(h, SAAT_GEN + 60.0);
 					h.label(RichText::new("Süre").weak());
 					if TextEdit::singleline(&mut sure_metni)
@@ -8928,7 +9115,7 @@ impl GridApp {
 					.auto_shrink([false, true])
 					.show(ev, |se| {
 						let genislik = if fluent { se.available_width() } else { se.available_width().min(620.0) };
-						metin_duzenle(se, &mut metin, i, |kutu| kutu.desired_width(genislik).desired_rows(satirlar))
+						metin_duzenle(se, &mut metin, i, self.dictionary.as_ref(), |kutu| kutu.desired_width(genislik).desired_rows(satirlar))
 					})
 					.inner
 			};
@@ -8936,13 +9123,30 @@ impl GridApp {
 				.cursor_range
 				.map(|cr| cr.primary.index.min(cr.secondary.index).0)
 				.unwrap_or(usize::MAX);
-			if out.response.changed() {
+			let mut degisti = out.response.changed();
+			if !mobil {
+				Self::etiket_ipucu(ev, &out, &metin);
+				match self.metin_sag_tik(&out.response, &mut metin, i) {
+					paneller::MetinIsi::Yok => {}
+					paneller::MetinIsi::Degisti => degisti = true,
+					paneller::MetinIsi::Komut(kimlik) => komut = Some(kimlik),
+				}
+			}
+			if degisti {
 				let v = metin.clone();
 				yazi.push(Yazi::MetinVal(i, v));
 			}
 			// tag şeridi — imleç konumuna ekler; mobilde 44×44 hedef bandı
 			// + sarılma (yatay taşma yok: horizontal_wrapped)
 			ev.horizontal_wrapped(|h| {
+				if !mobil {
+					komut = self.bicim_dugmeleri(h, i);
+					if let Some(etiket) = Self::etiket_menusu(h) {
+						metin.insert_str(crate::islemler::bayt_konumu(&metin, imlec), etiket);
+						yazi.push(Yazi::MetinVal(i, metin.clone()));
+					}
+					return;
+				}
 				for (ad, tag) in TAGS {
 					let deg = if mobil {
 						h.add_sized(
@@ -8972,7 +9176,7 @@ impl GridApp {
 						.range(0..=i32::MAX).clamp_existing_to_range(false));
 				}
 			});
-			if kenarlar != sat.kenarlar {
+			if kenarlar != kenarlar_sabit {
 				yazi.push(Yazi::Kenarlar(i, kenarlar));
 			}
 		});
@@ -8980,6 +9184,7 @@ impl GridApp {
 			self.note = format!("saat hatası: {e}");
 		}
 		self.yazlari_uygula(yazi);
+		if let Some(kimlik) = komut { self.komutu_calistir(kimlik, &ui.ctx().clone()); }
 	}
 }
 
@@ -9025,6 +9230,8 @@ impl GridApp {
 		let mut yazi: Vec<Yazi> = Vec::new();
 		let mut hatalar: Vec<String> = Vec::new();
 		let mut stil_penceresi = false;
+		let mut komut: Option<&'static str> = None;
+		self.sozlugu_yukle();
 
 		let ms_bas = ass_ms(&bas).unwrap_or(0);
 		let ms_son = ass_ms(&son).unwrap_or(0);
@@ -9059,14 +9266,10 @@ impl GridApp {
 				stil_penceresi = true;
 			}
 			let kalan = (h.available_width() - 56.0).max(120.0);
-			if cerceveli_alan(h, TextEdit::singleline(&mut oyuncu).hint_text("Oyuncu").desired_width(kalan * 0.5))
-				.changed()
-			{
+			if paneller::secenekli_alan(h, &mut oyuncu, "Oyuncu", kalan * 0.5, || paneller::tekil(self.rows.iter().map(|satir| &satir.oyuncu))) {
 				yazi.push(Yazi::OyuncuVal(i, oyuncu.clone()));
 			}
-			if cerceveli_alan(h, TextEdit::singleline(&mut etki).hint_text("Efekt").desired_width(kalan * 0.5))
-				.changed()
-			{
+			if paneller::secenekli_alan(h, &mut etki, "Efekt", kalan * 0.5, || paneller::tekil(self.rows.iter().map(|satir| &satir.etki))) {
 				yazi.push(Yazi::EtkiVal(i, etki.clone()));
 			}
 			let sinir = ayarlar::sayi("Subtitle/Character Limit");
@@ -9087,37 +9290,48 @@ impl GridApp {
 			{
 				yazi.push(Yazi::KatmanVal(i, katman));
 			}
-			if cerceveli_alan(h, TextEdit::singleline(&mut bas)
-				.desired_width(SAAT_GEN)
-				.font(egui::TextStyle::Monospace))
-				.on_hover_text("Başlangıç")
-				.changed()
-			{
-				match ass_ms(&bas) {
-					Ok(v) => yazi.push(Yazi::BasVal(i, v)),
-					Err(e) => hatalar.push(e),
+			if let Some(video) = self.video.as_ref().filter(|_| self.ek.kareyle) {
+				// Sürükleme kapalı (hız 0): her adım ayrı bir geri alma kaydı olurdu.
+				let kare = |h: &mut egui::Ui, deger: &mut i32, ipucu: &str| h.add(egui::DragValue::new(deger).speed(0.0).range(0..=i32::MAX)
+					.clamp_existing_to_range(false).update_while_editing(false)).on_hover_text(format!("{ipucu} (kare)")).changed();
+				let (mut ilk, mut bitis) = (video.bas_karesi(ms_bas), video.bitis_karesi(ms_son));
+				let mut adet = bitis - ilk + 1;
+				if kare(h, &mut ilk, "Başlangıç") { yazi.push(Yazi::BasVal(i, video.bas_zamani(ilk))); }
+				if kare(h, &mut bitis, "Bitiş") { yazi.push(Yazi::SonVal(i, video.bitis_zamani(bitis))); }
+				if kare(h, &mut adet, "Süre") { yazi.push(Yazi::SonVal(i, video.bitis_zamani(ilk + adet.max(1) - 1))); }
+			} else {
+				if cerceveli_alan(h, TextEdit::singleline(&mut bas)
+					.desired_width(SAAT_GEN)
+					.font(egui::TextStyle::Monospace))
+					.on_hover_text("Başlangıç")
+					.changed()
+				{
+					match ass_ms(&bas) {
+						Ok(v) => yazi.push(Yazi::BasVal(i, v)),
+						Err(e) => hatalar.push(e),
+					}
 				}
-			}
-			if cerceveli_alan(h, TextEdit::singleline(&mut son)
-				.desired_width(SAAT_GEN)
-				.font(egui::TextStyle::Monospace))
-				.on_hover_text("Bitiş")
-				.changed()
-			{
-				match ass_ms(&son) {
-					Ok(v) => yazi.push(Yazi::SonVal(i, v)),
-					Err(e) => hatalar.push(e),
+				if cerceveli_alan(h, TextEdit::singleline(&mut son)
+					.desired_width(SAAT_GEN)
+					.font(egui::TextStyle::Monospace))
+					.on_hover_text("Bitiş")
+					.changed()
+				{
+					match ass_ms(&son) {
+						Ok(v) => yazi.push(Yazi::SonVal(i, v)),
+						Err(e) => hatalar.push(e),
+					}
 				}
-			}
-			if cerceveli_alan(h, TextEdit::singleline(&mut sure_metni)
-				.desired_width(SAAT_GEN)
-				.font(egui::TextStyle::Monospace))
-				.on_hover_text("Süre")
-				.changed()
-			{
-				match ass_ms(&sure_metni) {
-					Ok(v) => yazi.push(Yazi::SonVal(i, ms_bas + v)),
-					Err(e) => hatalar.push(e),
+				if cerceveli_alan(h, TextEdit::singleline(&mut sure_metni)
+					.desired_width(SAAT_GEN)
+					.font(egui::TextStyle::Monospace))
+					.on_hover_text("Süre")
+					.changed()
+				{
+					match ass_ms(&sure_metni) {
+						Ok(v) => yazi.push(Yazi::SonVal(i, ms_bas + v)),
+						Err(e) => hatalar.push(e),
+					}
 				}
 			}
 			for (ipucu, kenar) in ["Sol kenar boşluğu", "Sağ kenar boşluğu", "Dikey kenar boşluğu"]
@@ -9131,21 +9345,32 @@ impl GridApp {
 		// Satır 3: etiket düğmeleri ve CPS. Ayrı satır, ikinci satırın dar
 		// panelde ortadan bölünmesini önler.
 		ui.horizontal_wrapped(|h| {
-			for (ad, etiket) in TAGS {
-				if h.button(ad).clicked() {
-					let konum = imlec.min(metin.chars().count());
-					let bayt = metin.char_indices().nth(konum).map(|(b, _)| b).unwrap_or(metin.len());
-					let (ilk, geri) = metin.split_at(bayt);
-					metin = format!("{ilk}{etiket}{geri}");
-					yazi.push(Yazi::MetinVal(i, metin.clone()));
-				}
+			komut = self.bicim_dugmeleri(h, i);
+			if let Some(etiket) = Self::etiket_menusu(h) {
+				metin.insert_str(crate::islemler::bayt_konumu(&metin, imlec), etiket);
+				yazi.push(Yazi::MetinVal(i, metin.clone()));
+			}
+			grup_sigdir(h, 110.0);
+			let videolu = self.video.is_some();
+			for (kareyle, ad) in [(false, "Zaman"), (true, "Kare")] {
+				let secili = kareyle == (self.ek.kareyle && videolu);
+				if h.add_enabled(videolu, egui::RadioButton::new(secili, ad)).on_hover_text("Süreleri zamanla ya da kare numarasıyla göster")
+					.on_disabled_hover_text("Kare numarası için video aç").clicked() { self.ek.kareyle = kareyle; }
+			}
+			let mut ozgun = ayarlar::acik("Subtitle/Show Original");
+			if h.checkbox(&mut ozgun, "Özgünü göster").on_hover_text("Satırın dosya açıldığındaki metnini göster").changed() {
+				if let Err(hata) = ayarlar::cevir("Subtitle/Show Original") { hatalar.push(hata); }
 			}
 			let cps_metni = RichText::new(format!("CPS {cps:.1}"));
 			h.label(match Self::cps_rengi(h, cps) { Some(renk) => cps_metni.color(renk), None => cps_metni.weak() });
 		});
 		if ayarlar::acik("Subtitle/Show Original") {
-			let ozgun = self.source_rows.get(&sat.id).map_or("—", String::as_str);
-			ScrollArea::vertical().id_salt("ozgun-metin").max_height(40.0).show(ui, |ui| ui.label(RichText::new(ozgun).weak()));
+			let ozgun = self.rows.get(i).and_then(|satir| self.source_rows.get(&satir.id)).map_or("—", String::as_str);
+			egui::Frame::new().stroke(ui.visuals().widgets.noninteractive.bg_stroke).fill(ui.visuals().faint_bg_color)
+				.inner_margin(egui::Margin::symmetric(4, 2)).show(ui, |ui| {
+				ui.set_width(ui.available_width());
+				ScrollArea::vertical().id_salt("ozgun-metin").max_height(40.0).show(ui, |ui| ui.add(egui::Label::new(RichText::new(ozgun).weak()).selectable(true)));
+			});
 		}
 		// Metin kutusu: görünür çerçeve ve kalan yüksekliğe yayılır (Aegisub gibi).
 		let kalan_yuk = (ui.clip_rect().bottom() - ui.cursor().min.y - 34.0).max(54.0);
@@ -9157,16 +9382,26 @@ impl GridApp {
 		let cikis = cerceve
 			.show(ui, |kutu| {
 				let genislik = kutu.available_width();
-				metin_duzenle(kutu, &mut metin, i, |alan| alan.desired_width(genislik)
+				metin_duzenle(kutu, &mut metin, i, self.dictionary.as_ref(), |alan| alan.desired_width(genislik)
 					.desired_rows(satirlar).frame(egui::Frame::NONE))
 			})
 			.inner;
-		if cikis.response.changed() {
+		Self::etiket_ipucu(ui, &cikis, &metin);
+		let sag_tik = self.metin_sag_tik(&cikis.response, &mut metin, i);
+		if let paneller::MetinIsi::Komut(kimlik) = sag_tik { komut = Some(kimlik); }
+		if cikis.response.changed() || matches!(sag_tik, paneller::MetinIsi::Degisti) {
 			yazi.push(Yazi::MetinVal(i, metin.clone()));
 		}
 		ui.horizontal(|h| {
-			if h.button("Metni temizle").clicked() && !metin.is_empty() {
-				yazi.push(Yazi::MetinVal(i, String::new()));
+			let ozgun = ayarlar::acik("Subtitle/Show Original");
+			for (ad, kimlik, ipucu) in [
+				("Özgüne dön", "edit/revert", "Metni dosya açıldığındaki haline getir"),
+				("Tümünü temizle", "edit/clear", "Metni etiketleriyle birlikte sil"),
+				("Metni temizle", "edit/clear/text", "Etiketleri bırak, metni sil"),
+				("Özgünü ekle", "edit/insert_original", "Özgün metni imlecin yerine ekle"),
+			] {
+				if !ozgun && !kimlik.starts_with("edit/clear") { continue; }
+				if h.button(ad).on_hover_text(ipucu).clicked() { komut = Some(kimlik); }
 			}
 		});
 		if kenarlar != kenarlar_sabit {
@@ -9179,9 +9414,11 @@ impl GridApp {
 			self.note = format!("saat hatası: {e}");
 		}
 		self.yazlari_uygula(yazi);
+		if let Some(kimlik) = komut { self.komutu_calistir(kimlik, &ui.ctx().clone()); }
 	}
 
 	fn masaustu_cerceve(&mut self, ui: &mut egui::Ui, fluent: bool) {
+		self.ek.masaustu = true;
 		// Keep the desktop's panel order at every width. The compact tabs
 		// remain available through View and retain the same document state.
 		let base = *self.ppp_base.get_or_insert_with(|| ui.ctx().pixels_per_point());
@@ -9200,29 +9437,7 @@ impl GridApp {
 			if !ayarlar::acik("App/Show Toolbar") { return; }
 			top.separator();
 			ScrollArea::horizontal().id_salt("classic-toolbar").show(top, |top| {
-				top.horizontal(|bar| {
-					let actions: [AracEylem; 11] = [
-						(ikon::ADD, "Yeni altyazı", Self::request_new_document),
-						(ikon::OPEN, "Altyazı aç", |app| app.tarayici_ac(SecimTur::Altyazi)),
-						(ikon::SAVE, "Kaydet", Self::kaydet),
-						(ikon::UNDO, "Geri al", Self::geri_al),
-						(ikon::REDO, "İleri al", Self::ileri_al),
-						(ikon::SEARCH, "Bul ve değiştir", |app| app.ara_win = true),
-						(ikon::VIDEO, "Video aç", |app| app.tarayici_ac(SecimTur::Video)),
-						(ikon::AUDIO, "Ses aç", |app| app.tarayici_ac(SecimTur::Ses)),
-						(ikon::PALETTE, "Stil yöneticisi", |app| app.stil_win = true),
-						(ikon::AUTOMATION, "Otomasyon yöneticisi", |app| app.lua_window = true),
-						(ikon::SETTINGS, "Ayarlar", Self::tercihleri_ac),
-					];
-					for (icon, label, action) in actions {
-						let size = if cfg!(target_os = "android") { 32.0 } else { 26.0 };
-						if bar.add_sized([size, size], egui::Button::new(RichText::new(icon).size(18.0)))
-							.on_hover_text(label).clicked()
-						{
-							action(self);
-						}
-					}
-				});
+				top.horizontal(|bar| self.arac_cubugu(bar));
 			});
 		});
 
@@ -9291,6 +9506,10 @@ impl GridApp {
 				// Aegisub gibi ses yokken yeri düzenleme kutusuna kalır.
 				if matches!(self.ek.gorunum, Gorunum::VideoAltyazi | Gorunum::Altyazi) || self.audio.is_none() {
 					b.ses_yuk = 0.0;
+				} else if !fluent {
+					// Alttaki ayraçla verilen yükseklik (`Audio/Display Height`).
+					let kayitli = ayarlar::degismis("Audio/Display Height").then(|| ayarlar::sayi("Audio/Display Height") as f32);
+					if let Some(yuk) = self.ek.ses_yuk.or(kayitli) { b.ses_yuk = yuk.min(b.ust_yuk - 150.0).max(90.0); }
 				}
 				let (rect, _) = workbench.allocate_exact_size(space.size(), egui::Sense::hover());
 				let divider = egui::pos2(rect.left() + b.video_gen, rect.top());
@@ -9300,12 +9519,24 @@ impl GridApp {
 				let audio = egui::Rect::from_min_size(divider, egui::vec2(right_size, audio_height));
 				let edit = egui::Rect::from_min_size(
 					egui::pos2(divider.x, audio.bottom()), egui::vec2(right_size, b.ust_yuk - audio_height));
+				if audio_height > 0.0 {
+					let cizgi = egui::Rect::from_x_y_ranges(audio.x_range(), audio.bottom() - 3.0..=audio.bottom() + 3.0);
+					let tut = workbench.interact(cizgi, workbench.scope_id().with("ses-ayraci"), egui::Sense::drag())
+						.on_hover_cursor(egui::CursorIcon::ResizeVertical);
+					if tut.dragged() { self.ek.ses_yuk = Some(audio_height + workbench.input(|girdi| girdi.pointer.delta().y)); }
+					if tut.drag_stopped() {
+						let _ = ayarlar::yaz("Audio/Display Height", &format!("{:.0}", audio_height)).and_then(|()| ayarlar::kaydet());
+						self.ek.ses_yuk = None;
+					}
+					let renk = if tut.hovered() || tut.dragged() { workbench.visuals().selection.bg_fill } else { workbench.visuals().widgets.noninteractive.bg_stroke.color };
+					workbench.painter().hline(cizgi.x_range(), audio.bottom(), egui::Stroke::new(1.0, renk));
+				}
 				self.classic_pane(workbench, "classic-video", video, |app, ui| {
 					if app.video.is_some() && app.ek.ayrik_video {
 						ui.label("Video ayrı pencerede.");
 						if ui.button("Buraya al").clicked() { app.ek.ayrik_video = false; }
 					} else if app.video.is_some() {
-						app.video_icerik(ui, false, false);
+						app.video_paneli(ui);
 					} else if ui.button("Video aç…").clicked() {
 						app.tarayici_ac(SecimTur::Video);
 					}
@@ -9725,6 +9956,83 @@ mod tests {
 		}
 	}
 
+	/// Klasik düzeni penceresiz çizer, menüleri sahte fare olaylarıyla açar.
+	/// Çekirdek tek iş parçacıklı olduğundan belge testinin içinden çağrılır.
+	fn masaustu_menuleri(app: &mut GridApp) {
+		fn metinler(sekil: &egui::Shape, liste: &mut Vec<(String, egui::Rect)>) {
+			match sekil {
+				egui::Shape::Text(yazi) => liste.push((yazi.galley.text().to_owned(), yazi.visual_bounding_rect())),
+				egui::Shape::Vec(ic) => ic.iter().for_each(|sekil| metinler(sekil, liste)),
+				_ => {}
+			}
+		}
+		let ctx = egui::Context::default();
+		let mut zaman = 0.0;
+		let mut kare = |app: &mut GridApp, events: Vec<egui::Event>| {
+			zaman += 0.5;
+			let girdi = egui::RawInput {
+				screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1370.0, 880.0))),
+				time: Some(zaman), events, ..Default::default()
+			};
+			let mut cikti = ctx.run_ui(girdi, |ui| {
+				app.masaustu_cerceve(ui, app.duzen == Duzen::Fluent);
+				let ctx = ui.ctx().clone();
+				app.ek_pencereler(&ctx);
+			});
+			cikti.textures_delta.clear();
+			let mut liste = Vec::new();
+			for sekil in &cikti.shapes { metinler(&sekil.shape, &mut liste); }
+			liste
+		};
+		let tus = |pos, button, pressed| egui::Event::PointerButton { pos, button, pressed, modifiers: egui::Modifiers::NONE };
+		let bul = |liste: &[(String, egui::Rect)], ad: &str| liste.iter().find(|(metin, _)| metin == ad)
+			.unwrap_or_else(|| panic!("{ad} yok: {:?}", liste.iter().map(|(metin, _)| metin).collect::<Vec<_>>())).1.center();
+		let sag = egui::PointerButton::Secondary;
+		let duzen = std::mem::replace(&mut app.duzen, Duzen::Masaustu);
+		app.secili = Some(0);
+		app.rows[0].text = "bir iki üç".into();
+		kare(app, vec![]);
+		let ilk = kare(app, vec![]);
+		let yer = ilk.iter().filter(|(metin, _)| metin == "bir iki üç").min_by(|a, b| a.1.top().total_cmp(&b.1.top())).expect("metin kutusu").1.center();
+
+		let kimlik = komutlar::metin_kimligi(0);
+		let mut durum = TextEdit::load_state(&ctx, kimlik).unwrap_or_default();
+		let secim = egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(10));
+		durum.cursor.set_char_range(Some(secim));
+		durum.store(&ctx, kimlik);
+		ctx.memory_mut(|bellek| bellek.request_focus(kimlik));
+		kare(app, vec![egui::Event::PointerMoved(yer)]);
+		kare(app, vec![tus(yer, sag, true)]);
+		kare(app, vec![tus(yer, sag, false)]);
+		let menu = kare(app, vec![]);
+		for ad in ["Kes", "Kopyala", "Yapıştır", "Tümünü seç"] { bul(&menu, ad); }
+		let kalan = TextEdit::load_state(&ctx, kimlik).and_then(|durum| durum.cursor.char_range()).expect("seçim");
+		assert_eq!(kalan.as_sorted_char_range(), secim.as_sorted_char_range(), "sağ tık seçimi bozmamalı");
+
+		let baslik = bul(&menu, "Stil");
+		let bos = egui::pos2(1300.0, 860.0);
+		kare(app, vec![egui::Event::PointerMoved(bos)]);
+		kare(app, vec![tus(bos, egui::PointerButton::Primary, true)]);
+		kare(app, vec![tus(bos, egui::PointerButton::Primary, false)]);
+		kare(app, vec![egui::Event::PointerMoved(baslik)]);
+		kare(app, vec![tus(baslik, sag, true)]);
+		kare(app, vec![tus(baslik, sag, false)]);
+		let menu = kare(app, vec![]);
+		assert!(menu.iter().filter(|(metin, _)| metin == "Katman").count() >= 2, "sütun menüsü açılmalı");
+
+		app.ek.hakkinda_acik = true;
+		kare(app, vec![]);
+		bul(&kare(app, vec![]), "Aegisub çekirdeği üzerine kurulu altyazı düzenleyici.");
+		app.ek.hakkinda_acik = false;
+
+		app.duzen = Duzen::Fluent;
+		kare(app, vec![]);
+		let fluent = kare(app, vec![]);
+		for ad in ["Kaynak", "Etiket"] { bul(&fluent, ad); }
+		app.duzen = duzen;
+		app.yerles();
+	}
+
 	#[test]
 	fn belge_gecmisi_ve_basarisiz_acma() {
 		let root = std::env::var_os("VELNOSUB_TEST_ROOT")
@@ -9741,6 +10049,15 @@ mod tests {
 			edit_line(app.handle.unwrap(), 0, &format!("satır {i}")).unwrap();
 		}
 		app.yerles();
+		// Kopya üzerinden düzenleme ve geri alma satırın kimliğini değiştirmez.
+		let kimlikler = |app: &GridApp| app.rows.iter().map(|row| row.id).collect::<Vec<_>>();
+		let ilk = kimlikler(&app);
+		assert!(app.source_rows.contains_key(&ilk[0]));
+		assert!(app.apply_document_edit("dene", |h| edit_line(h, 0, "geçici").map_err(|e| e.to_string())), "{}", app.note);
+		assert_eq!(kimlikler(&app), ilk);
+		app.geri_al();
+		assert_eq!(kimlikler(&app), ilk);
+		masaustu_menuleri(&mut app);
 		assert!(app.load("bu-dosya-yok.ass").is_err());
 		assert_eq!(app.rows[0].text, "satır 29");
 		for i in (5..29).rev() {

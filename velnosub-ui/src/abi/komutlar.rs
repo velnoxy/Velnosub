@@ -77,7 +77,8 @@ pub(crate) const KOMUTLAR: &[Komut] = &[
 			s.metin = islemler::bolumler(&s.metin).into_iter().filter(|p| p.0).map(|(_, r)| &s.metin[r]).collect();
 		});
 	}),
-	k("edit/insert_original", "Özgün metni geri yaz", "Düzenle", S, &[], |a, _| a.ozgun_metni_yaz()),
+	k("edit/revert", "Özgün metne dön", "Düzenle", S, &[], |a, _| a.ozgun_metni_yaz()),
+	k("edit/insert_original", "Özgün metni imlece ekle", "Düzenle", S, &[], |a, c| a.ozgun_metni_ekle(c)),
 	k("edit/style/bold", "Kalın", "Düzenle|Biçim", S, &[(CT, Key::B)], |a, c| a.bicim_cevir(c, "b", 0)),
 	k("edit/style/italic", "İtalik", "Düzenle|Biçim", S, &[], |a, c| a.bicim_cevir(c, "i", 1)),
 	k("edit/style/underline", "Altı çizili", "Düzenle|Biçim", S, &[(CT, Key::U)], |a, c| a.bicim_cevir(c, "u", 2)),
@@ -147,7 +148,7 @@ pub(crate) const KOMUTLAR: &[Komut] = &[
 	// Zamanlama
 	y(Action::ShiftTimes, "time/shift", "Zamanları kaydır…", "Zamanlama", Her, |a, _| a.shift_win = true),
 	k("tool/time/postprocess", "Zamanlamayı düzelt…", "Zamanlama", Her, &[], |a, _| a.open_timing_processor()),
-	k("audio/karaoke", "Karaoke zamanlaması…", "Zamanlama", S, &[], |a, _| a.open_karaoke_dialog()),
+	k("audio/karaoke", "Karaoke zamanlaması…", "Zamanlama", S, &[], |a, _| a.karaoke_ac()),
 	k("tool/time/kanji", "Kanji zaman aktarımı…", "Zamanlama", Her, &[], |a, _| a.open_kanji_dialog()),
 	k("time/align", "Videoya hizala…", "Zamanlama", V, &[], |a, _| a.hizala_ac()),
 	k("time/snap/start_video", "Başlangıcı videoya getir", "Zamanlama|Video karesi", V, &[(CT, Key::Num3)], |a, _| a.videoya_getir(true)),
@@ -285,6 +286,11 @@ pub(crate) const KOMUTLAR: &[Komut] = &[
 	k("audio/scroll/right", "Sağa kaydır", "Ses", Ses, &[(YOK, Key::F)], |a, _| a.ses_kaydir(1)),
 	k("audio/view/spectrum", "Spektrum", "Ses|Görünüm", Ses, &[], |a, _| a.ses_gorunumu(SesMod::Spektrum)),
 	k("audio/view/waveform", "Dalga", "Ses|Görünüm", Ses, &[], |a, _| a.ses_gorunumu(SesMod::Dalga)),
+	k("audio/opt/spectrum", "Spektrum / dalga", "", Ses, &[], |a, _| {
+		let spektrum = a.audio.as_ref().is_some_and(|ses| ses.mod_ == SesMod::Spektrum);
+		a.ses_gorunumu(if spektrum { SesMod::Dalga } else { SesMod::Spektrum });
+	}),
+	k("audio/opt/vertical_link", "Dikey yakınlaştırmayı ses düzeyine bağla", "Ses|Seçenekler", Her, &[], |a, _| a.ayar_cevir("Audio/Link", "Kaydırıcı bağı")),
 	k("audio/opt/autocommit", "Değişikliği hemen işle", "Ses|Seçenekler", Her, &[], |a, _| a.ayar_cevir("Audio/Auto/Commit", "Değişikliği hemen işle")),
 	k("audio/opt/autonext", "İşleyince sonraki satıra geç", "Ses|Seçenekler", Her, &[], |a, _| a.ayar_cevir("Audio/Next Line on Commit", "İşleyince sonraki satıra geç")),
 	k("audio/opt/autoscroll", "Seçilen satıra kaydır", "Ses|Seçenekler", Her, &[], |a, _| a.ayar_cevir("Audio/Auto/Scroll", "Seçilen satıra kaydır")),
@@ -374,6 +380,8 @@ pub(super) fn satir_koy(h: c_int, i: usize, satir: &Satir) -> Result<(), String>
 	satir_yaz(h, i, satir)
 }
 
+pub(super) fn komut_bul(kimlik: &str) -> Option<&'static Komut> { KOMUTLAR.iter().find(|komut| komut.kimlik == kimlik) }
+
 pub(super) fn metin_kimligi(satir: usize) -> egui::Id { egui::Id::unique(("aegisub-metin", satir)) }
 
 /// Bitişik satır grupları: [1,2,5] → [(1,2),(5,5)].
@@ -444,13 +452,15 @@ impl GridApp {
 		ctx.request_repaint();
 	}
 
-	fn isaretli(&self, kimlik: &str) -> Option<bool> {
+	pub(super) fn isaretli(&self, kimlik: &str) -> Option<bool> {
+		let arac = |arac: Arac| self.typeset.as_ref().is_some_and(|typeset| typeset.arac == arac);
 		let ayar = match kimlik {
 			"video/focus_seek" => "Video/Subtitle Sync",
 			"video/show_overscan" => "Video/Overscan Mask",
 			"audio/opt/autocommit" => "Audio/Auto/Commit",
 			"audio/opt/autonext" => "Audio/Next Line on Commit",
 			"audio/opt/autoscroll" => "Audio/Auto/Scroll",
+			"audio/opt/vertical_link" => "Audio/Link",
 			"app/toggle/toolbar" => "App/Show Toolbar",
 			_ => return Some(match kimlik {
 				"app/display/full" => self.ek.gorunum == Gorunum::Tam,
@@ -462,6 +472,16 @@ impl GridApp {
 				"grid/tags/hide" => ayarlar::sayi("Subtitle/Grid/Hide Overrides") == 2,
 				"video/detach" => self.ek.ayrik_video,
 				"video/tool/cross" => self.typeset.is_none() && !self.ek.arti_gizli,
+				"video/tool/drag" => arac(Arac::Tasi),
+				"video/tool/scale" => arac(Arac::Olcek),
+				"video/tool/rotate/z" => arac(Arac::ZDondur),
+				"video/tool/rotate/xy" => arac(Arac::XY),
+				"video/tool/perspective" => arac(Arac::Perspektif),
+				"video/tool/clip" => arac(Arac::Clip),
+				"video/tool/vector_clip" => arac(Arac::Vektor),
+				"audio/karaoke" => self.ek.karaoke_acik,
+				"audio/opt/spectrum" | "audio/view/spectrum" => self.audio.as_ref().is_some_and(|ses| ses.mod_ == SesMod::Spektrum),
+				"audio/view/waveform" => self.audio.as_ref().is_some_and(|ses| ses.mod_ == SesMod::Dalga),
 				_ => return None,
 			}),
 		};
@@ -807,6 +827,18 @@ impl GridApp {
 			return;
 		};
 		self.satirlari_duzenle(vec![i], "Özgün metin geri yazıldı", |_, satir| satir.metin.clone_from(&ozgun));
+	}
+
+	fn ozgun_metni_ekle(&mut self, ctx: &egui::Context) {
+		let Some(i) = self.secili else { return };
+		let Some(ozgun) = self.source_rows.get(&self.rows[i].id).cloned() else {
+			self.note = "Bu satırın özgün metni yok".into();
+			return;
+		};
+		let metin = &self.rows[i].text;
+		let secim = self.metin_secimi(ctx).unwrap_or(0..0);
+		let aralik = islemler::bayt_konumu(metin, secim.start)..islemler::bayt_konumu(metin, secim.end);
+		self.satirlari_duzenle(vec![i], "Özgün metin eklendi", |_, satir| satir.metin.replace_range(aralik.clone(), &ozgun));
 	}
 
 	// ---- birleştir, böl, sırala ----

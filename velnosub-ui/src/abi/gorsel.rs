@@ -201,8 +201,7 @@ impl GridApp {
 	}
 
 	/// Araç kapalıyken videonun üstündeki artı imleç ve koordinatı.
-	pub(super) fn arti_imlec(&mut self, ui: &mut egui::Ui, kare: egui::Rect, betik: (i32, i32)) {
-		let yanit = ui.interact(kare, ui.scope_id().with("arti-imlec"), egui::Sense::click());
+	pub(super) fn arti_imlec(&mut self, ui: &mut egui::Ui, yanit: &egui::Response, kare: egui::Rect, betik: (i32, i32)) {
 		let Some(fare) = yanit.hover_pos() else { return };
 		let oran = (fare - kare.min) / kare.size();
 		let nokta = (f64::from(oran.x) * f64::from(betik.0), f64::from(oran.y) * f64::from(betik.1));

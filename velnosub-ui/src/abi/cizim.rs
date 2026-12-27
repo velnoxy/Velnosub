@@ -708,7 +708,7 @@ impl GridApp {
 		}
 		let yeni_satir = self.cizim_satiri(&c).is_none_or(|i| ass_tags::cizim_koy(&self.rows[i].text, |_| String::new()).is_none());
 		let baslik = if yeni_satir { "ASSDraw — yeni satır".to_owned() } else { format!("ASSDraw — satır {}", c.sira) };
-		let kurucu = egui::ViewportBuilder::default().with_title(baslik).with_inner_size([980.0, 680.0]).with_min_inner_size([560.0, 420.0]);
+		let kurucu = egui::ViewportBuilder::default().with_icon(crate::simge()).with_title(baslik).with_inner_size([980.0, 680.0]).with_min_inner_size([560.0, 420.0]);
 		let video = self.video.is_some();
 		let mut istek = Istek::Yok;
 		ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("assdraw"), kurucu, |ui, _| {

@@ -44,6 +44,9 @@ pub(super) fn metin(ad: &str) -> String { oku(ad, false) }
 pub(super) fn acik(ad: &str) -> bool { oku(ad, false) == "1" }
 pub(super) fn sayi(ad: &str) -> i64 { oku(ad, false).parse().unwrap_or(0) }
 
+/// Kullanıcı ayarı varsayılandan farklı mı?
+pub(super) fn degismis(ad: &str) -> bool { oku(ad, false) != oku(ad, true) }
+
 fn renk_coz(metin: &str) -> Option<Color32> {
 	let kod = u32::from_str_radix(metin.trim_start_matches('#').get(..6)?, 16).ok()?;
 	Some(Color32::from_rgb((kod >> 16) as u8, (kod >> 8) as u8, kod as u8))
@@ -183,6 +186,7 @@ const SAYFALAR: &[(&str, &[Bolum])] = &[
 			alan("Subtitle/Highlight/Syntax", "Etiketleri renklendir", Mantik),
 			alan("Subtitle/Edit Box/Soft Line Break", "Shift+Enter \\n eklesin (kapalıysa \\N)", Mantik),
 			alan("Subtitle/Show Original", "Özgün metni göster", Mantik),
+			alan("App/Call Tips", "Etiket yazarken parametrelerini göster", Mantik),
 		]),
 		("Karakter sayacı", &[
 			alan("Subtitle/Character Limit", "Satır başına en çok karakter", Tam(0, 1000, "")),

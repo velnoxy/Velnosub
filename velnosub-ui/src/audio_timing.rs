@@ -96,6 +96,24 @@ pub fn kaydir(g: &mut Gorunum, dx_px: f32, toplam: i64) {
 	g.d0 = yeni.clamp(0, maks as i128) as i64;
 }
 
+/// Yakınlaştırma kaydırıcısının en yakın ucunda görünen örnek sayısı.
+const EN_YAKIN: i64 = 2048;
+
+/// Kaydırıcı değeri (0 = tamamı, 100 = en yakın) → görünür örnek sayısı.
+/// Ölçek logaritmiktir: her adım aynı oranda büyütür.
+pub fn yakinlik_adedi(deger: f64, toplam: i64) -> i64 {
+	let toplam = toplam.max(1);
+	let alt = EN_YAKIN.min(toplam) as f64;
+	(toplam as f64 * (alt / toplam as f64).powf(deger.clamp(0.0, 100.0) / 100.0)).round() as i64
+}
+
+/// `yakinlik_adedi` işlevinin tersi.
+pub fn yakinlik(adet: i64, toplam: i64) -> f64 {
+	if toplam <= EN_YAKIN { return 0.0; }
+	let oran = (toplam as f64 / adet.clamp(1, toplam) as f64).ln();
+	(oran / (toplam as f64 / EN_YAKIN as f64).ln() * 100.0).clamp(0.0, 100.0)
+}
+
 /// İki seçim ucunu küçük/büyük sırasına diz.
 pub fn secim_normalize(a: i64, b: i64) -> (i64, i64) {
 	if a <= b { (a, b) } else { (b, a) }
@@ -148,6 +166,17 @@ pub fn ses_kunye_coz(info: &str) -> (i32, i32) {
 #[cfg(test)]
 mod testler {
 	use super::*;
+
+	#[test]
+	fn yakinlik_kaydiricisi_gidis_donus() {
+		let toplam = 48_000 * 60 * 24;
+		assert_eq!((yakinlik_adedi(0.0, toplam), yakinlik_adedi(100.0, toplam)), (toplam, 2048));
+		for deger in [0.0, 12.5, 50.0, 99.0, 100.0] {
+			assert!((yakinlik(yakinlik_adedi(deger, toplam), toplam) - deger).abs() < 0.05);
+		}
+		// Kaydırıcının en yakın ucundan kısa ses ve sessiz dosya.
+		assert_eq!((yakinlik(100, 500), yakinlik_adedi(100.0, 500), yakinlik_adedi(50.0, 0)), (0.0, 500, 1));
+	}
 
 	#[test]
 	fn sifir_genislik_ve_bos_aralik() {

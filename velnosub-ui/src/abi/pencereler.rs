@@ -174,6 +174,18 @@ pub(super) struct EkDurum {
 	oto_kayit: Option<(Instant, u64)>,
 	betikler_tarandi: bool,
 	sozluk_denendi: bool,
+	/// Sağ tıklanan son yanlış sözcük ve önerileri.
+	pub oneri: Option<(String, Vec<String>)>,
+	/// Düzenleme kutusunda süreler kare numarasıyla gösterilir.
+	pub kareyle: bool,
+	/// Çizilen çerçeve masaüstü mü (mobil sekmeler değil mi)?
+	pub masaustu: bool,
+	/// Ses panelinin sürüklenerek verilen yüksekliği.
+	pub ses_yuk: Option<f32>,
+	/// Ses panelindeki karaoke şeridi ve okunduğu satırın durumu.
+	pub karaoke_acik: bool,
+	pub karaoke: Option<KaraokeDialog>,
+	pub karaoke_anahtari: String,
 	/// Açık ASSDraw penceresi.
 	pub cizim: Option<Box<super::cizim::CizimPenceresi>>,
 }
@@ -579,14 +591,41 @@ impl GridApp {
 
 	pub(super) fn yazim_ac(&mut self) {
 		self.spelling_open = true;
+		self.sozlugu_yukle();
+	}
+
+	fn sozluk_eki() -> Option<PathBuf> { ayarlar::kullanici_klasoru().map(|klasor| klasor.join("sozluk-ek.txt")) }
+
+	/// Kullanıcının eklediği sözcükler yüklenen her sözlüğe katılır.
+	pub(super) fn sozluk_ekini_kat(sozluk: &mut spellbook::Dictionary) {
+		let ek = Self::sozluk_eki().and_then(|yol| std::fs::read_to_string(yol).ok()).unwrap_or_default();
+		for sozcuk in ek.lines().filter(|sozcuk| !sozcuk.is_empty()) { let _ = sozluk.add(sozcuk); }
+	}
+
+	pub(super) fn sozluge_ekle(&mut self, sozcuk: &str) {
+		use std::io::Write;
+		if let Some(sozluk) = self.dictionary.as_mut() { let _ = sozluk.add(sozcuk); }
+		let sonuc = Self::sozluk_eki().ok_or_else(|| "kullanıcı klasörü yok".to_owned()).and_then(|yol|
+			std::fs::OpenOptions::new().create(true).append(true).open(yol).and_then(|mut dosya| writeln!(dosya, "{sozcuk}")).map_err(|hata| hata.to_string()));
+		self.note = match sonuc {
+			Ok(()) => format!("“{sozcuk}” sözlüğe eklendi"),
+			Err(hata) => format!("“{sozcuk}” yalnız bu oturum için eklendi: {hata}"),
+		};
+	}
+
+	/// Ayarlardaki sözlüğü bir kez dener; yoksa sessiz kalır.
+	pub(super) fn sozlugu_yukle(&mut self) {
 		if self.dictionary.is_some() || self.ek.sozluk_denendi { return; }
 		self.ek.sozluk_denendi = true;
 		let Some(klasor) = self.yol_coz(&ayarlar::metin("Path/Dictionary")) else { return };
 		let dil = ayarlar::metin("Tool/Spell Checker/Language");
 		let (kural, sozcuk) = (klasor.join(format!("{dil}.aff")), klasor.join(format!("{dil}.dic")));
 		if kural.is_file() && sozcuk.is_file() {
-			self.load_spelling_file(&kural.to_string_lossy(), true);
+			self.dictionary_rules = std::fs::read_to_string(&kural).ok();
+			let (acik, not) = (self.spelling_open, std::mem::take(&mut self.note));
 			self.load_spelling_file(&sozcuk.to_string_lossy(), false);
+			self.spelling_open = acik;
+			if self.dictionary.is_some() { self.note = not; }
 		}
 	}
 
@@ -694,15 +733,21 @@ impl GridApp {
 	pub(super) fn renk_ac(&mut self, ctx: &egui::Context, sira: u8) {
 		let Some(satir) = self.secili else { return };
 		let secim = self.metin_secimi(ctx).unwrap_or(0..0);
+		let renk = self.etkin_renk(satir, secim.start, sira);
+		self.ek.renk = Some(RenkSec { satir, secim, sira, renk });
+	}
+
+	/// `konum`daki (karakter) etiketlerin ve stilin verdiği renk.
+	pub(super) fn etkin_renk(&self, satir: usize, konum: usize, sira: u8) -> Color32 {
 		let metin = &self.rows[satir].text;
 		let stil = self.stil_bul(&self.rows[satir].stil).and_then(|stil| ass_to_color32(match sira {
 			1 => &stil.primary, 2 => &stil.secondary, 3 => &stil.outline, _ => &stil.shadow,
 		})).unwrap_or(Color32::WHITE);
-		let onaltilik = |ad: String| islemler::etiket_degeri(metin, secim.start, &ad)
+		let onaltilik = |ad: String| islemler::etiket_degeri(metin, konum, &ad)
 			.and_then(|deger| u32::from_str_radix(deger.trim_matches(['&', 'H', 'h']), 16).ok());
 		let renk = onaltilik(format!("{sira}c")).map_or([stil.r(), stil.g(), stil.b()], |kod| [kod as u8, (kod >> 8) as u8, (kod >> 16) as u8]);
 		let alfa = onaltilik(format!("{sira}a")).or_else(|| onaltilik("alpha".into())).map_or(stil.a(), |kod| 255 - kod as u8);
-		self.ek.renk = Some(RenkSec { satir, secim, sira, renk: Color32::from_rgba_unmultiplied(renk[0], renk[1], renk[2], alfa) });
+		Color32::from_rgba_unmultiplied(renk[0], renk[1], renk[2], alfa)
 	}
 
 	pub(super) fn yazi_tipi_ac(&mut self, ctx: &egui::Context) {
@@ -1395,6 +1440,15 @@ impl GridApp {
 			ScrollArea::vertical().max_height(320.0).stick_to_bottom(true).show(ui, |ui| for satir in &self.ek.gunluk { ui.label(satir); });
 		});
 		pencere(ctx, "Hakkında", &mut self.ek.hakkinda_acik).resizable(false).show(ctx, |ui| {
+			let kimlik = egui::Id::unique("velnosub-logo");
+			let logo = ui.data(|veri| veri.get_temp::<egui::TextureHandle>(kimlik)).unwrap_or_else(|| {
+				let simge = crate::simge();
+				let resim = egui::ColorImage::from_rgba_unmultiplied([simge.width as usize, simge.height as usize], &simge.rgba);
+				let doku = ui.ctx().load_texture("velnosub-logo", resim, egui::TextureOptions::LINEAR);
+				ui.data_mut(|veri| veri.insert_temp(kimlik, doku.clone()));
+				doku
+			});
+			ui.add(egui::Image::new((logo.id(), egui::vec2(96.0, 96.0))).alt_text("Velnosub logosu"));
 			ui.heading("Velnosub");
 			ui.label("Aegisub çekirdeği üzerine kurulu altyazı düzenleyici.");
 			ui.label(format!("Arayüz sürümü {}", env!("CARGO_PKG_VERSION")));
@@ -1416,9 +1470,9 @@ impl GridApp {
 
 	fn ayrik_video_penceresi(&mut self, ctx: &egui::Context) {
 		if !self.ek.ayrik_video || self.video.is_none() { return; }
-		let kurucu = egui::ViewportBuilder::default().with_title("Velnosub — Video").with_inner_size([960.0, 620.0]);
+		let kurucu = egui::ViewportBuilder::default().with_icon(crate::simge()).with_title("Velnosub — Video").with_inner_size([960.0, 620.0]);
 		ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("ayrik-video"), kurucu, |ui, _| {
-			CentralPanel::default().show(ui, |ui| self.video_icerik(ui, false, false));
+			CentralPanel::default().show(ui, |ui| self.video_paneli(ui));
 			if ui.input(|girdi| girdi.viewport().close_requested()) { self.ek.ayrik_video = false; }
 		});
 	}
@@ -1658,13 +1712,32 @@ impl VideoSection {
 }
 
 /// Düzenleme kutusunun renklendirilmiş yerleşimi (`Subtitle/Highlight/Syntax`).
-pub(super) fn renkli_metin(ui: &egui::Ui, metin: &str, genislik: f32) -> std::sync::Arc<egui::Galley> {
+/// `sozluk` verilirse bilmediği sözcüklerin altı çizilir.
+pub(super) fn renkli_metin(
+	ui: &egui::Ui, metin: &str, genislik: f32, sozluk: Option<&spellbook::Dictionary>,
+) -> std::sync::Arc<egui::Galley> {
 	use islemler::Parca;
 	let font = egui::TextStyle::Body.resolve(ui.style());
 	let gorsel = ui.visuals();
 	let normal = ayarlar::renk("Colour/Subtitle/Syntax/Normal").unwrap_or(gorsel.text_color());
 	let mut is = egui::text::LayoutJob::default();
 	is.wrap.max_width = genislik;
+	let yanlislar: Vec<std::ops::Range<usize>> = sozluk.map_or_else(Vec::new, |sozluk|
+		crate::spelling::words(metin).filter(|aralik| !sozluk.check(&metin[aralik.clone()])).collect());
+	let cizgi = egui::Stroke::new(1.5, gorsel.error_fg_color);
+	// Parça, yanlış sözcüklerin sınırlarından bölünerek eklenir.
+	let mut ekle = |aralik: std::ops::Range<usize>, renk: Color32| {
+		let mut at = aralik.start;
+		while at < aralik.end {
+			let yanlis = yanlislar.iter().find(|yanlis| yanlis.end > at);
+			let altta = yanlis.is_some_and(|yanlis| yanlis.start <= at);
+			let son = yanlis.map_or(aralik.end, |yanlis| if altta { yanlis.end } else { yanlis.start }).min(aralik.end);
+			let mut bicim = egui::TextFormat::simple(font.clone(), renk);
+			if altta { bicim.underline = cizgi; }
+			is.append(&metin[at..son], 0.0, bicim);
+			at = son;
+		}
+	};
 	if ayarlar::acik("Subtitle/Highlight/Syntax") {
 		let koyu = gorsel.dark_mode;
 		let sec = |ad: &str, acik_tema: Color32, koyu_tema: Color32| ayarlar::renk(ad).unwrap_or(if koyu { koyu_tema } else { acik_tema });
@@ -1679,8 +1752,10 @@ pub(super) fn renkli_metin(ui: &egui::Ui, metin: &str, genislik: f32) -> std::sy
 				Parca::Aciklama => sec("Colour/Subtitle/Syntax/Comment", Color32::from_gray(90), Color32::from_gray(170)),
 				Parca::Hata => sec("Colour/Subtitle/Syntax/Error", gorsel.error_fg_color, gorsel.error_fg_color),
 			};
-			is.append(&metin[aralik], 0.0, egui::TextFormat::simple(font.clone(), renk));
+			ekle(aralik, renk);
 		}
+	} else {
+		ekle(0..metin.len(), normal);
 	}
 	if is.text.is_empty() { is.append(metin, 0.0, egui::TextFormat::simple(font, normal)); }
 	ui.fonts_mut(|fontlar| fontlar.layout_job(is))
@@ -1711,12 +1786,24 @@ pub(super) fn ilk_odak(ui: &egui::Ui, yanit: &egui::Response) {
 /// Altyazı metin kutusu: etiket renklendirme, Shift+Enter ile satır sonu ve
 /// yalın Enter'ı `kisayollari_isle`'ye bırakan ortak kurulum.
 pub(super) fn metin_duzenle(
-	ui: &mut egui::Ui, metin: &mut String, satir: usize, kur: impl for<'a> FnOnce(TextEdit<'a>) -> TextEdit<'a>,
+	ui: &mut egui::Ui, metin: &mut String, satir: usize, sozluk: Option<&spellbook::Dictionary>,
+	kur: impl for<'a> FnOnce(TextEdit<'a>) -> TextEdit<'a>,
 ) -> egui::text_edit::TextEditOutput {
-	let mut boya = |ui: &egui::Ui, metin: &dyn egui::TextBuffer, genislik: f32| renkli_metin(ui, metin.as_str(), genislik);
+	let onceki = TextEdit::load_state(ui.ctx(), metin_kimligi(satir)).and_then(|durum| durum.cursor.char_range());
+	let mut boya = |ui: &egui::Ui, metin: &dyn egui::TextBuffer, genislik: f32| renkli_metin(ui, metin.as_str(), genislik, sozluk);
 	let kutu = TextEdit::multiline(&mut *metin).id(metin_kimligi(satir))
 		.return_key(egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::Enter)).layouter(&mut boya);
 	let mut cikis = kur(kutu).show(ui);
+	// egui sağ tıkta imleci taşır; tık seçimin içindeyse seçim kalır ki
+	// menüdeki Kes ve Kopyala onu kullanabilsin.
+	if cikis.response.hovered() && ui.input(|girdi| girdi.pointer.button_pressed(egui::PointerButton::Secondary)) {
+		if let (Some(eski), Some(yeni)) = (onceki.filter(|eski| !eski.is_empty()), cikis.state.cursor.char_range()) {
+			if eski.as_sorted_char_range().contains(&yeni.primary.index) {
+				cikis.state.cursor.set_char_range(Some(eski));
+				cikis.state.clone().store(ui.ctx(), metin_kimligi(satir));
+			}
+		}
+	}
 	if metin.contains('\n') {
 		// ASS satır sonu iki karakterdir; imleç eklenen karakter kadar ilerler.
 		if let Some(imlec) = cikis.cursor_range.map(|aralik| aralik.primary.index.0) {

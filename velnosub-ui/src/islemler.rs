@@ -69,6 +69,54 @@ pub(crate) fn bolumler(metin: &str) -> Vec<(bool, Range<usize>)> {
 	cikti
 }
 
+pub(crate) struct Ipucu { pub metin: String, pub vurgu: Range<usize> }
+
+/// Aegisub `calltip_provider`: aynı adlılar parametre sayısına göre sıralıdır.
+const IPUCLARI: &[(&str, &str)] = &[
+	("K", "süre"), ("a", "hiza"), ("b", "kalınlık"), ("c", "renk"), ("i", "1/0"), ("k", "süre"), ("p", "ölçek"),
+	("q", "kaydırma biçimi"), ("r", "stil"), ("s", "1/0"), ("u", "1/0"),
+	("t", "(hızlanma,etiketler)"), ("t", "(başlangıç,bitiş,etiketler)"), ("t", "(başlangıç,bitiş,hızlanma,etiketler)"),
+	("1a", "saydamlık"), ("1c", "renk"), ("2a", "saydamlık"), ("2c", "renk"), ("3a", "saydamlık"), ("3c", "renk"),
+	("4a", "saydamlık"), ("4c", "renk"), ("an", "hiza"), ("be", "yumuşatma"), ("fe", "kodlama"), ("fn", "yazı tipi"),
+	("fr", "açı"), ("fs", "boyut"), ("kf", "süre"), ("ko", "süre"),
+	("fax", "eğim"), ("fay", "eğim"), ("frx", "açı"), ("fry", "açı"), ("frz", "açı"), ("fsp", "harf aralığı"),
+	("org", "(x,y)"), ("pbo", "kaydırma"), ("pos", "(x,y)"),
+	("blur", "bulanıklık"), ("bord", "kalınlık"), ("clip", "(çizim)"), ("clip", "(ölçek,çizim)"), ("clip", "(x1,y1,x2,y2)"),
+	("fad", "(belirme,kaybolma)"),
+	("fade", "(ilk saydamlık,orta saydamlık,son saydamlık,belirme başı,belirme sonu,kaybolma başı,kaybolma sonu)"),
+	("fscx", "ölçek"), ("fscy", "ölçek"), ("move", "(x1,y1,x2,y2)"), ("move", "(x1,y1,x2,y2,başlangıç,bitiş)"), ("shad", "uzaklık"),
+	("alpha", "saydamlık"), ("iclip", "(çizim)"), ("iclip", "(ölçek,çizim)"), ("iclip", "(x1,y1,x2,y2)"),
+	("xbord", "kalınlık"), ("xshad", "uzaklık"), ("ybord", "kalınlık"), ("yshad", "uzaklık"),
+];
+
+/// `konum`daki (bayt) etiketin parametreleri; imlecin olduğu parametre vurgulanır.
+pub(crate) fn etiket_ipucu(metin: &str, konum: usize) -> Option<Ipucu> {
+	let once = &metin[..konum];
+	let blok = once.rfind('{')?;
+	if once[blok..].contains('}') { return None; }
+	let bas = blok + once[blok..].rfind('\\')?;
+	let kalan = &metin[bas + 1..];
+	let boy = IPUCLARI.iter().filter(|(ad, _)| kalan.starts_with(ad)).map(|(ad, _)| ad.len()).max()?;
+	let ad = &kalan[..boy];
+	let govde = &kalan[boy..];
+	let virgul = once.get(bas + 1 + boy..).map_or(0, |yazilan| yazilan.matches(',').count());
+	let yazilan = govde[..govde.find(['\\', ')', '}']).unwrap_or(govde.len())].matches(',').count() + 1;
+	let mut uygun = IPUCLARI.iter().filter(|(aday, _)| *aday == ad).map(|(_, parametre)| *parametre).peekable();
+	let mut parametre = uygun.next()?;
+	while let Some(sonraki) = uygun.next_if(|_| yazilan > parametre.matches(',').count() + 1) { parametre = sonraki; }
+	let ayri = if parametre.starts_with('(') { "" } else { " " };
+	let on = boy + 1 + ayri.len();
+	let vurgu = match parametre.strip_prefix('(').and_then(|ic| ic.strip_suffix(')')) {
+		None => on..on + parametre.len(),
+		Some(ic) => {
+			let sol: usize = ic.split(',').take(virgul).map(|parca| parca.len() + 1).sum();
+			let parca = ic.split(',').nth(virgul)?;
+			on + 1 + sol..on + 1 + sol + parca.len()
+		}
+	};
+	Some(Ipucu { metin: format!("\\{ad}{ayri}{parametre}"), vurgu })
+}
+
 pub(crate) fn etiketsiz(metin: &str) -> String {
 	bolumler(metin).into_iter().filter(|(etiket, _)| !etiket).map(|(_, aralik)| &metin[aralik]).collect()
 }
@@ -830,6 +878,25 @@ mod tests {
 		son_kullanilan_ekle(&mut liste, "b", 2);
 		son_kullanilan_ekle(&mut liste, "c", 2);
 		assert_eq!(liste, ["c", "b"]);
+	}
+
+	#[test]
+	fn etiket_ipucu_parametreyi_vurgular() {
+		// `|` imleçtir; beklenen: ipucu metni ve vurgulanan parça.
+		let ipucu = |metin: &str| {
+			let konum = metin.find('|').unwrap();
+			etiket_ipucu(&metin.replace('|', ""), konum).map(|ipucu| (ipucu.metin.clone(), ipucu.metin[ipucu.vurgu].to_owned()))
+		};
+		let bekle = |metin: &str, vurgu: &str| Some((metin.to_owned(), vurgu.to_owned()));
+		assert_eq!(ipucu("{\\pos(10,|20)}a"), bekle("\\pos(x,y)", "y"));
+		assert_eq!(ipucu("{\\b1\\fs4|0}a"), bekle("\\fs boyut", "boyut"));
+		assert_eq!(ipucu("{\\move(1,2,3,4,|"), bekle("\\move(x1,y1,x2,y2,başlangıç,bitiş)", "başlangıç"));
+		assert_eq!(ipucu("{\\clip(1,|m 0 0)}"), bekle("\\clip(ölçek,çizim)", "çizim"));
+		assert_eq!(ipucu("{\\t(0,100,\\blur|3)}"), bekle("\\blur bulanıklık", "bulanıklık"));
+		assert_eq!(ipucu("{\\fad(1,2,|"), None);
+		assert_eq!(ipucu("{\\b1}düz| metin"), None);
+		assert_eq!(ipucu("düz|"), None);
+		assert_eq!(ipucu("{açıklama|"), None);
 	}
 
 	#[test]

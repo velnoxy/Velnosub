@@ -53,13 +53,22 @@ pub fn calistir(open: Option<String>, save: Option<String>) {
 		size[1] = size[1].min((yuk - 72.0).max(minimum[1]));
 	}
 	let viewport = ViewportBuilder::default().with_inner_size(size)
-		.with_min_inner_size(minimum).with_title("Velnosub");
+		.with_min_inner_size(minimum).with_title("Velnosub").with_icon(simge());
 	let options = eframe::NativeOptions {
 		viewport,
 		centered: true,
 		..Default::default()
 	};
 	kos(open, save, options);
+}
+
+/// Velnosub logosu. egui simgeyi adresine göre karşılaştırdığından bir kez çözülür.
+#[cfg_attr(target_os = "android", allow(dead_code))]
+pub(crate) fn simge() -> std::sync::Arc<eframe::egui::IconData> {
+	static SIMGE: std::sync::OnceLock<std::sync::Arc<eframe::egui::IconData>> = std::sync::OnceLock::new();
+	SIMGE.get_or_init(|| std::sync::Arc::new(
+		eframe::icon_data::from_png_bytes(include_bytes!("../assets/velnosub.png")).expect("gömülü logo"),
+	)).clone()
 }
 
 /// Ortak tapa: run_native + AppCreation kurulumu (tema: ayar_yukle →
