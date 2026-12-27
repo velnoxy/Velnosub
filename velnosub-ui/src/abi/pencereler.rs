@@ -114,6 +114,11 @@ struct HizaArama { renk: [u8; 3], bas: i32, son: i32, bas_bitti: bool, son_bitti
 #[derive(Default)]
 struct Bagli { video: String, ses: String, zaman: String, ana_kare: String, kare: i32, oran_kipi: i32, oran: f32, olcek: f64 }
 
+impl Bagli {
+	/// Açılacak dosya yok mu? `?video` tek başına dosya değildir, videonun sesini gösterir.
+	fn bos(&self) -> bool { self.video.is_empty() && (self.ses.is_empty() || self.ses == "?video") }
+}
+
 /// Aegisub paritesi için eklenen bütün arayüz durumu.
 #[derive(Default)]
 pub(super) struct EkDurum {
@@ -407,7 +412,7 @@ impl GridApp {
 			oran: proje_al(h, "ar_value").parse().unwrap_or(0.0),
 			olcek: proje_al(h, "video_zoom").parse().unwrap_or(0.0),
 		};
-		if bagli.video.is_empty() && bagli.ses.is_empty() { return; }
+		if bagli.bos() { return; }
 		let video_ayni = self.video.as_ref().is_some_and(|video| video.yol == bagli.video);
 		if video_ayni { return; }
 		match ayarlar::sayi("App/Auto/Load Linked Files") {
@@ -1728,5 +1733,19 @@ mod tests {
 		assert_eq!(fps_coz("25"), Some(25.0));
 		assert_eq!(fps_coz("1/0"), None);
 		assert_eq!(zaman_damgasi().len(), 19);
+	}
+}
+
+#[cfg(test)]
+mod bagli_testleri {
+	use super::Bagli;
+
+	#[test]
+	fn videosuz_ses_isareti_soru_sordurmaz() {
+		let bagli = |video: &str, ses: &str| Bagli { video: video.into(), ses: ses.into(), ..Default::default() };
+		assert!(bagli("", "").bos());
+		assert!(bagli("", "?video").bos());
+		assert!(!bagli("a.mkv", "?video").bos());
+		assert!(!bagli("", "a.wav").bos());
 	}
 }
