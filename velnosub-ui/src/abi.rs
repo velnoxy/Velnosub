@@ -6694,7 +6694,8 @@ impl GridApp {
 			} else {
 				v.info.clone()
 			}).weak());
-			altyazi_ac = v.altyazi_akisi > 0
+			// Masaüstünde Dosya menüsünde.
+			altyazi_ac = !self.ek.masaustu && v.altyazi_akisi > 0
 				&& ui.button(format!("Videodan altyazı aç… ({} akış)", v.altyazi_akisi)).clicked();
 			ui.add_space(4.0);
 		}
