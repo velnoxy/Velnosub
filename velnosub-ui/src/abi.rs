@@ -6415,6 +6415,7 @@ impl GridApp {
 		if let Some(audio) = self.audio.as_mut() {
 			unsafe { velnosub_abi_audio_stop(audio.handle) };
 			audio.oynatma_denendi = false;
+			audio.gosterge.calinan_son = None;
 			audio.konum = -1;
 		}
 	}
@@ -6769,6 +6770,8 @@ impl GridApp {
 						velnosub_abi_audio_play(a.handle, d0, adet)
 					};
 					a.oynatma_denendi = true;
+					// Bu ses videonundur; önceki seçimin bitişi izlenmez.
+					a.gosterge.calinan_son = None;
 					a.ses_durum = if rc == 0 {
 						"oynatma istendi".into()
 					} else {

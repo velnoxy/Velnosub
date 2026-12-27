@@ -523,6 +523,8 @@ impl GridApp {
 	/// Kısayolları ve pano olaylarını işler. `metinde`: bir metin alanı odakta.
 	pub(super) fn kisayollari_isle(&mut self, ui: &egui::Ui) {
 		let ctx = ui.ctx().clone();
+		// Modal pencere açıkken arkadaki belge kısayolla değişmesin.
+		if ctx.memory(|bellek| bellek.top_modal_layer().is_some()) { return; }
 		let odak = ctx.memory(|bellek| bellek.focused());
 		// Düzenleme kutusunda Enter: sonraki satıra geç (Aegisub `SubtitleEditBox`).
 		if odak.is_some() && odak == self.secili.map(metin_kimligi)

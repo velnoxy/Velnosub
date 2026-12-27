@@ -217,12 +217,16 @@ impl GridApp {
 			girdi.modifiers, girdi.time,
 		));
 		let ustunde = yanit.contains_pointer() && fare.is_some_and(|fare| alan.contains(fare));
-		if ustunde && !ses.gosterge.ustunde && ayarlar::acik("Audio/Auto/Focus") { ses.gosterge.odak = true; }
+		let mut alindi = false;
+		if ustunde && !ses.gosterge.ustunde && ayarlar::acik("Audio/Auto/Focus") { ses.gosterge.odak = true; alindi = true; }
 		ses.gosterge.ustunde = ustunde;
-		if basilan.is_some() { ses.gosterge.odak = ustunde; }
-		if ses.gosterge.odak {
+		if basilan.is_some() { ses.gosterge.odak = ustunde; alindi = ustunde; }
+		if alindi {
 			// Tek harfli ses kısayolları metin alanında odak kalırsa çalışmaz.
 			ui.memory_mut(|bellek| if let Some(odak) = bellek.focused() { bellek.surrender_focus(odak); });
+		} else if ui.memory(|bellek| bellek.focused().is_some()) {
+			// Odağı sonradan bir yazı alanı aldı (ör. yeni açılan pencere).
+			ses.gosterge.odak = false;
 		}
 
 		if ustunde { self.ses_tekerlegi(ui, ses); }
@@ -586,9 +590,9 @@ mod tests {
 	use super::*;
 	use egui::{pos2, Event, PointerButton};
 
-	/// Bir dakikalık 8 kHz ses, 1 kHz ton.
-	fn dalga_dosyasi() -> std::path::PathBuf {
-		let veri: Vec<u8> = (0..480_000).flat_map(|i| (((i as f32 * 0.785).sin() * 12_000.0) as i16).to_le_bytes()).collect();
+	/// 8 kHz ses, 1 kHz ton.
+	fn dalga_dosyasi(ad: &str, saniye: u32) -> std::path::PathBuf {
+		let veri: Vec<u8> = (0..saniye * 8000).flat_map(|i| (((i as f32 * 0.785).sin() * 12_000.0) as i16).to_le_bytes()).collect();
 		let mut wav = b"RIFF".to_vec();
 		wav.extend((36 + veri.len() as u32).to_le_bytes());
 		wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
@@ -597,14 +601,13 @@ mod tests {
 		wav.extend(b"\x02\0\x10\0data");
 		wav.extend((veri.len() as u32).to_le_bytes());
 		wav.extend(veri);
-		let yol = std::env::temp_dir().join(format!("velnosub-ses-{}.wav", std::process::id()));
+		let yol = std::env::temp_dir().join(format!("velnosub-ses-{ad}-{}.wav", std::process::id()));
 		std::fs::write(&yol, wav).unwrap();
 		yol
 	}
 
-	#[test]
-	fn fareyle_zamanlama_aegisub_gibi() {
-		let _sira = belge_sirasi();
+	/// İlk satırı 1–3 sn, diğerleri 40–41 sn olan belge ve ses.
+	fn uygulama(ad: &str, saniye: u32) -> (GridApp, std::path::PathBuf) {
 		let kok = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
 		std::env::set_var("VELNOSUB_CONFIG_JSON", kok.join("src/libresrc/default_config.json"));
 		let mut app = GridApp::new(Some(kok.join("tools/cross/apk-ui/seed/karaskel-dene.ass").to_str().unwrap().into()), None);
@@ -612,9 +615,110 @@ mod tests {
 		let hepsi = (0..app.rows.len()).collect();
 		app.satirlari_duzenle(hepsi, "hazırlık", |i, satir| (satir.bas, satir.son) = if i == 0 { (1000, 3000) } else { (40_000, 41_000) });
 		app.secim_yap(vec![0], 0);
-		let yol = dalga_dosyasi();
+		let yol = dalga_dosyasi(ad, saniye);
 		let ses = GridApp::audio_open(yol.to_str().unwrap(), &std::sync::atomic::AtomicBool::new(false)).unwrap();
 		app.load_audio(ses, yol.to_str().unwrap().into()).unwrap();
+		(app, yol)
+	}
+
+	fn ciz(ctx: &egui::Context, saat: &mut f64, events: Vec<Event>, mut icerik: impl FnMut(&mut egui::Ui)) {
+		*saat += 0.1;
+		let mut cikti = ctx.run_ui(egui::RawInput {
+			screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1069.0, 300.0))), time: Some(*saat), events, ..Default::default()
+		}, |ui| { egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| icerik(ui)); });
+		cikti.textures_delta.clear();
+	}
+
+	/// Dalgaya tıkladıktan sonra açılan pencerenin yazı alanı odağı alabilmeli.
+	#[test]
+	fn ses_odagi_yazi_alaninin_odagini_calmaz() {
+		let _sira = belge_sirasi();
+		let (mut app, yol) = uygulama("odak", 60);
+		let (ctx, mut saat, mut metin) = (egui::Context::default(), 0.0, String::new());
+		let tus = |pressed| Event::PointerButton { pos: pos2(100.0, 100.0), button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+		for olay in [vec![], vec![Event::PointerMoved(pos2(100.0, 100.0)), tus(true)], vec![tus(false)]] { ciz(&ctx, &mut saat, olay, |ui| app.ses_paneli(ui)); }
+		assert!(app.audio.as_ref().unwrap().gosterge.odak);
+		for olay in [vec![], vec![], vec![Event::Text("a".into())]] {
+			ciz(&ctx, &mut saat, olay, |ui| {
+				app.ses_paneli(ui);
+				egui::Window::new("Bul").show(ui.ctx(), |ui| { let yanit = ui.text_edit_singleline(&mut metin); pencereler::ilk_odak(ui, &yanit); });
+			});
+		}
+		assert_eq!((metin.as_str(), app.audio.as_ref().unwrap().gosterge.odak), ("a", false));
+		app.ses_kapat();
+		let _ = std::fs::remove_file(yol);
+	}
+
+	/// Modal pencere açıkken arkadaki satırlar kısayolla değişmemeli.
+	#[test]
+	fn modal_acikken_kisayol_calismaz() {
+		let _sira = belge_sirasi();
+		let (mut app, yol) = uygulama("modal", 60);
+		let (ctx, mut saat) = (egui::Context::default(), 0.0);
+		let x = || vec![Event::Key { key: egui::Key::X, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }];
+		for olay in [vec![], vec![], x()] {
+			ciz(&ctx, &mut saat, olay, |ui| {
+				app.kisayollari_isle(ui);
+				egui::Modal::new(egui::Id::unique("deneme")).show(ui.ctx(), |ui| ui.label("soru"));
+			});
+		}
+		assert_eq!(app.secili, Some(0));
+		for olay in [vec![], vec![], x()] { ciz(&ctx, &mut saat, olay, |ui| app.kisayollari_isle(ui)); }
+		assert_eq!(app.secili, Some(1), "modal kapanınca kısayol çalışmalı");
+		app.ses_kapat();
+		let _ = std::fs::remove_file(yol);
+	}
+
+	/// Ses seçimi değil de video çalarken sınır taşımak oynatmayı değiştirmemeli.
+	#[test]
+	fn durdurulan_secim_artik_izlenmez() {
+		let _sira = belge_sirasi();
+		let (mut app, yol) = uygulama("izle", 60);
+		app.audio.as_mut().unwrap().gosterge.calinan_son = Some(24_000);
+		app.stop_timeline_playback();
+		assert_eq!(app.audio.as_ref().unwrap().gosterge.calinan_son, None);
+		app.ses_kapat();
+		let _ = std::fs::remove_file(yol);
+	}
+
+	/// Görünümden kısa ses, bütün yakınlaştırma düzeyleri ve rastgele fare: çökmez,
+	/// görünüm ve aralık geçerli kalır.
+	#[test]
+	fn uc_durumlarda_gecerli_kalir() {
+		let _sira = belge_sirasi();
+		let (mut app, yol) = uygulama("uc", 3);
+		let (ctx, mut saat) = (egui::Context::default(), 0.0);
+		let mut tohum = 7u32;
+		let mut rast = |ust: u32| { tohum = tohum.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); (tohum >> 8) % ust };
+		for duzey in (-50..=30).chain([0]) {
+			paneller::ayar_yaz("Audio/Zoom/Horizontal", duzey);
+			app.audio.as_mut().unwrap().mod_ = if duzey % 2 == 0 { SesMod::Dalga } else { SesMod::Spektrum };
+			for _ in 0..6 {
+				let pos = pos2(rast(1100) as f32 - 15.0, rast(300) as f32);
+				let button = if rast(3) == 0 { PointerButton::Secondary } else { PointerButton::Primary };
+				let modifiers = [Modifiers::NONE, Modifiers::ALT, Modifiers::COMMAND, Modifiers::SHIFT][rast(4) as usize];
+				let mut olaylar = vec![Event::PointerMoved(pos)];
+				if rast(3) > 0 { olaylar.push(Event::PointerButton { pos, button, pressed: rast(2) == 0, modifiers }); }
+				ciz(&ctx, &mut saat, olaylar, |ui| app.ses_paneli(ui));
+				let ses = app.audio.as_ref().unwrap();
+				assert!(ses.d0 >= 0 && ses.d0 <= ses.toplam && ses.adet > 0, "{} {}", ses.d0, ses.adet);
+				assert!(ses.zaman.satirlar.iter().all(|satir| satir.aralik().0 >= 0 && satir.aralik().0 <= satir.aralik().1), "{:?}", ses.zaman);
+				if rast(5) == 0 { app.ses_isle(Some(rast(2) == 0), rast(2) == 0); }
+				if rast(9) == 0 { app.secim_yap(vec![0, 1], 0); }
+			}
+			if let Some(hata) = &app.audio.as_ref().unwrap().spek_hata { panic!("{duzey}: {hata}"); }
+		}
+		app.secili = None;
+		app.rows.clear();
+		ciz(&ctx, &mut saat, vec![Event::PointerMoved(pos2(100.0, 100.0))], |ui| app.ses_paneli(ui));
+		app.ses_kapat();
+		let _ = std::fs::remove_file(yol);
+	}
+
+	#[test]
+	fn fareyle_zamanlama_aegisub_gibi() {
+		let _sira = belge_sirasi();
+		let (mut app, yol) = uygulama("fare", 60);
 
 		let ctx = egui::Context::default();
 		let mut saat = 0.0;
