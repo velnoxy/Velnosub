@@ -9933,7 +9933,8 @@ mod tests {
 		let duzen = std::mem::replace(&mut app.duzen, Duzen::Masaustu);
 		app.secili = Some(0);
 		app.rows[0].text = "bir iki üç".into();
-		kare(app, vec![]);
+		// Yakınlaştırma ilk karede uygulanır, yerleşim sonraki karelerde oturur.
+		for _ in 0..3 { kare(app, vec![]); }
 		let ilk = kare(app, vec![]);
 		let yer = ilk.iter().filter(|(metin, _)| metin == "bir iki üç").min_by(|a, b| a.1.top().total_cmp(&b.1.top())).expect("metin kutusu").1.center();
 
@@ -9976,6 +9977,7 @@ mod tests {
 	}
 
 	/// Üç video da aynı rengi (200, 60, 60) farklı matris ve aralıkla saklar.
+	/// Pay, platformların yuvarlama farkı içindir (Android x86_64'te 4).
 	#[test]
 	fn video_renkleri_kendi_matrisiyle_cozulur() {
 		extern "C" fn iptal_yok(_: *const std::ffi::c_void) -> c_int { 0 }
@@ -9991,7 +9993,7 @@ mod tests {
 			let orta = (32 * 64 + 32) * 4;
 			(ad, [bgra[orta + 2], bgra[orta + 1], bgra[orta]])
 		});
-		assert!(renkler.iter().all(|(_, renk)| renk.iter().zip([200u8, 60, 60]).all(|(&bulunan, beklenen)| bulunan.abs_diff(beklenen) <= 3)), "{renkler:?}");
+		assert!(renkler.iter().all(|(_, renk)| renk.iter().zip([200u8, 60, 60]).all(|(&bulunan, beklenen)| bulunan.abs_diff(beklenen) <= 5)), "{renkler:?}");
 	}
 
 	#[test]
