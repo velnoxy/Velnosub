@@ -31,9 +31,18 @@ fn main() {
 	println!("cargo:rustc-link-lib=dylib=velnosub-abi");
 	println!("cargo:rustc-link-search=native={}", dir.display());
 	println!("cargo:rerun-if-changed=assets/velnosub.ico");
-	if target.ends_with("windows-msvc") {
+	if target.contains("windows") {
 		let cikti = std::path::Path::new(&std::env::var_os("OUT_DIR").expect("OUT_DIR")).join("velnosub.res");
 		std::fs::write(&cikti, simge_kaynagi(include_bytes!("assets/velnosub.ico"))).expect("simge kaynağı");
+		let cikti = if target.ends_with("windows-gnu") {
+			// GNU bağlayıcısı .res okumaz; MinGW'nin windres'i nesne dosyasına çevirir.
+			let nesne = cikti.with_extension("o");
+			let durum = std::process::Command::new("windres").arg(&cikti).args(["-O", "coff", "-o"]).arg(&nesne).status();
+			assert!(durum.expect("windres çalıştırılamadı").success(), "windres simgeyi çeviremedi");
+			nesne
+		} else {
+			cikti
+		};
 		println!("cargo:rustc-link-arg-bins={}", cikti.display());
 	}
 }

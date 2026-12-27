@@ -108,6 +108,14 @@ jobs:
           $env:AR = Join-Path $env:VELNOSUB_MINGW_BIN 'ar.exe'
           cargo test --locked --lib --target x86_64-pc-windows-gnu --manifest-path velnosub-ui/Cargo.toml
           cargo build --locked --release --bin velnosub-ui --target x86_64-pc-windows-gnu --manifest-path velnosub-ui/Cargo.toml
+          # Görev çubuğu simgeyi .exe'nin içinden alır (tür 14: simge grubu).
+          Add-Type -Namespace Velnosub -Name Kaynak -MemberDefinition @'
+          [DllImport("kernel32", CharSet = CharSet.Unicode)] public static extern IntPtr LoadLibraryEx(string dosya, IntPtr bos, uint kip);
+          [DllImport("kernel32")] public static extern IntPtr FindResource(IntPtr modul, IntPtr ad, IntPtr tur);
+          '@
+          $exe = (Resolve-Path 'velnosub-ui/target/x86_64-pc-windows-gnu/release/velnosub-ui.exe').Path
+          $modul = [Velnosub.Kaynak]::LoadLibraryEx($exe, [IntPtr]::Zero, 2)
+          if ([Velnosub.Kaynak]::FindResource($modul, [IntPtr]1, [IntPtr]14) -eq [IntPtr]::Zero) { throw 'exe simgesi yok' }
       - name: Package and smoke test Windows setup and portable builds
         shell: pwsh
         run: |
