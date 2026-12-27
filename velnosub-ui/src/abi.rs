@@ -9449,6 +9449,8 @@ impl eframe::App for GridApp {
 	#[cfg(target_os = "android")]
 	fn raw_input_hook(&mut self, ctx: &egui::Context, girdi: &mut egui::RawInput) {
 		let [sol, ust, sag, alt] = crate::KENARLAR.lock().unwrap_or_else(|e| e.into_inner()).map(|px| px as f32 / ctx.pixels_per_point());
+		let metin = std::mem::take(&mut *crate::KLAVYE_METNI.lock().unwrap_or_else(|e| e.into_inner()));
+		pencereler::klavye_olaylari(&metin, &mut girdi.events);
 		girdi.safe_area_insets = Some(egui::SafeAreaInsets(egui::epaint::MarginF32 { left: sol, right: sag, top: ust, bottom: alt }));
 	}
 
@@ -9589,6 +9591,10 @@ impl eframe::App for GridApp {
 			self.kisayollari_isle(ui);
 		}
 		self.ek_isler(ui.ctx());
+		// Kök alan sistem çubuklarının ve klavyenin altına da uzanır; içerik onların dışında kalır.
+		let (tam, icerik) = (ui.ctx().viewport_rect(), ui.ctx().content_rect());
+		if tam != icerik { ui.painter().rect_filled(tam, 0.0, ui.visuals().panel_fill); }
+		let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(icerik));
 		match etkin {
 			Duzen::Secim => {
 				CentralPanel::default().show(ui, |su| {

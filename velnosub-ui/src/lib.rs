@@ -192,6 +192,22 @@ pub extern "C" fn Java_com_velnoxy_velnosubui_DocumentActivity_insetsChanged(
 	abi::belge_arayuzunu_uyandir();
 }
 
+/// Klavyenin yazdığı, tuş olayıyla gelmeyen metin.
+#[cfg(target_os = "android")]
+pub(crate) static KLAVYE_METNI: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+/// `DocumentActivity.textInput`: klavyeden gelen tek bir Unicode karakter.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "C" fn Java_com_velnoxy_velnosubui_DocumentActivity_textInput(
+	_env: *mut std::ffi::c_void, _sinif: *mut std::ffi::c_void, kod: i32,
+) {
+	if let Some(harf) = u32::try_from(kod).ok().and_then(char::from_u32) {
+		KLAVYE_METNI.lock().unwrap_or_else(|e| e.into_inner()).push(harf);
+		abi::belge_arayuzunu_uyandir();
+	}
+}
+
 #[cfg(target_os = "android")]
 #[no_mangle]
 fn android_main(app: android_activity::AndroidApp) {

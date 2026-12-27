@@ -29,6 +29,35 @@ public final class DocumentActivity extends NativeActivity {
     private static native void documentResult(int status, byte[] path);
     private static native void requestClose();
     private static native void insetsChanged(int left, int top, int right, int bottom);
+    private static native void textInput(int codePoint);
+
+    // NativeActivity only receives key events, and characters missing from the virtual key map
+    // (ş, ı, ğ, ö, ü, emoji) are dropped. This view gives the keyboard a real text connection.
+    private static final class TextTarget extends android.view.View {
+        TextTarget(android.content.Context context) {
+            super(context);
+            setFocusable(true);
+            setFocusableInTouchMode(true);
+            setDefaultFocusHighlightEnabled(false);
+        }
+
+        @Override public boolean onCheckIsTextEditor() {
+            return true;
+        }
+
+        // NativeActivity asks for the keyboard on behalf of its own private view.
+        @Override public boolean checkInputConnectionProxy(android.view.View view) {
+            return true;
+        }
+
+        @Override public android.view.inputmethod.InputConnection onCreateInputConnection(
+                android.view.inputmethod.EditorInfo info) {
+            info.inputType = android.text.InputType.TYPE_NULL;
+            info.imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_FULLSCREEN
+                    | android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI;
+            return new TextConnection(this);
+        }
+    }
     private static native void appearanceChanged(int dark, int lightAccent, int darkAccent, int lightSurface, int darkSurface);
 
     private void publishAppearance() {
@@ -60,6 +89,11 @@ public final class DocumentActivity extends NativeActivity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         deleteOldImports();
+        // The focused text view must not open the keyboard before a field is tapped.
+        getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
+        TextTarget target = new TextTarget(this);
+        addContentView(target, new android.view.ViewGroup.LayoutParams(1, 1));
+        target.requestFocus();
         getWindow().getDecorView().setOnApplyWindowInsetsListener((view, insets) -> {
             if (Build.VERSION.SDK_INT >= 30) {
                 android.graphics.Insets area = insets.getInsets(android.view.WindowInsets.Type.systemBars()
@@ -106,6 +140,30 @@ public final class DocumentActivity extends NativeActivity {
 
     public void closeEditor() {
         runOnUiThread(this::finish);
+    }
+
+    // Named on purpose: d8 crashes on anonymous classes compiled by recent JDKs.
+    private static final class TextConnection extends android.view.inputmethod.BaseInputConnection {
+        TextConnection(android.view.View view) {
+            super(view, false);
+        }
+
+        private CharSequence composing = "";
+
+        @Override public boolean commitText(CharSequence text, int position) {
+            composing = "";
+            text.codePoints().forEach(DocumentActivity::textInput);
+            return true;
+        }
+
+        @Override public boolean setComposingText(CharSequence text, int position) {
+            composing = text;
+            return true;
+        }
+
+        @Override public boolean finishComposingText() {
+            return composing.length() == 0 || commitText(composing, 1);
+        }
     }
 
     private String exportPath;

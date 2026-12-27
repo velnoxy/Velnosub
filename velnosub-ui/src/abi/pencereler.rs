@@ -1796,9 +1796,34 @@ pub(super) fn geri_tusu(ctx: &egui::Context) -> bool {
 	true
 }
 
+/// Klavye metnini egui olaylarına çevirir; egui satır sonunu metin değil Enter tuşu olarak bekler.
+#[cfg_attr(not(any(test, target_os = "android")), allow(dead_code))]
+pub(super) fn klavye_olaylari(metin: &str, olaylar: &mut Vec<egui::Event>) {
+	for (i, satir) in metin.split('\n').enumerate() {
+		if i > 0 {
+			olaylar.extend([true, false].map(|pressed| egui::Event::Key {
+				key: egui::Key::Enter, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE,
+			}));
+		}
+		if !satir.is_empty() { olaylar.push(egui::Event::Text(satir.to_owned())); }
+	}
+}
+
 #[cfg(test)]
 mod geri_testleri {
 	use super::*;
+
+	#[test]
+	fn klavye_metni_turkce_harfleri_ve_satir_sonunu_korur() {
+		let ctx = egui::Context::default();
+		let mut metin = String::new();
+		for yazi in ["", "", "şığ\nöüç"] {
+			let mut events = Vec::new();
+			klavye_olaylari(yazi, &mut events);
+			ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| { ui.text_edit_multiline(&mut metin).request_focus(); }).textures_delta.clear();
+		}
+		assert_eq!(metin, "şığ\nöüç");
+	}
 
 	#[test]
 	fn geri_once_ust_pencereyi_sonra_alttakini_kapatir() {

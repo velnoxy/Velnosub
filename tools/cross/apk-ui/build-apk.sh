@@ -139,7 +139,7 @@ mkdir "$WORK_JAVA/classes" "$WORK_JAVA/dex"
 javac -source 8 -target 8 -classpath "$PF/android.jar" -d "$WORK_JAVA/classes" \
     java/com/velnoxy/velnosubui/DocumentActivity.java
 "$D8" --min-api 29 --lib "$PF/android.jar" --output "$WORK_JAVA/dex" \
-    "$WORK_JAVA/classes/com/velnoxy/velnosubui/DocumentActivity.class"
+    "$WORK_JAVA"/classes/com/velnoxy/velnosubui/*.class
 zip -q -rg velnosub-ui-unsigned.apk lib
 zip -q -j velnosub-ui-unsigned.apk "$WORK_JAVA/dex/classes.dex"
 
