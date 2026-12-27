@@ -28,6 +28,10 @@ fn main() {
 		.unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
 			.join("..").join(build).join("tools/cross"));
 	println!("cargo:rerun-if-env-changed=VELNOSUB_ABI_DIR");
+	if target.contains("android") {
+		// Android 15+ 16 KB bellek sayfası ister; NDK 27 ve öncesi 4 KB hizalar.
+		println!("cargo:rustc-link-arg-cdylib=-Wl,-z,max-page-size=16384");
+	}
 	println!("cargo:rustc-link-lib=dylib=velnosub-abi");
 	println!("cargo:rustc-link-search=native={}", dir.display());
 	println!("cargo:rerun-if-changed=assets/velnosub.ico");

@@ -23,10 +23,12 @@ public final class DocumentActivity extends NativeActivity {
 
     static {
         System.loadLibrary("velnosub-abi");
+        System.loadLibrary("velnosub_ui");
     }
 
     private static native void documentResult(int status, byte[] path);
     private static native void requestClose();
+    private static native void insetsChanged(int left, int top, int right, int bottom);
     private static native void appearanceChanged(int dark, int lightAccent, int darkAccent, int lightSurface, int darkSurface);
 
     private void publishAppearance() {
@@ -57,6 +59,18 @@ public final class DocumentActivity extends NativeActivity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        deleteOldImports();
+        getWindow().getDecorView().setOnApplyWindowInsetsListener((view, insets) -> {
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets area = insets.getInsets(android.view.WindowInsets.Type.systemBars()
+                        | android.view.WindowInsets.Type.displayCutout() | android.view.WindowInsets.Type.ime());
+                insetsChanged(area.left, area.top, area.right, area.bottom);
+            } else {
+                insetsChanged(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+                        insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+            }
+            return view.onApplyWindowInsets(insets);
+        });
         if (Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     OnBackInvokedDispatcher.PRIORITY_DEFAULT, DocumentActivity::requestClose);
@@ -65,6 +79,29 @@ public final class DocumentActivity extends NativeActivity {
 
     @Override public void onBackPressed() {
         requestClose();
+    }
+
+    // NativeActivity.onDestroy waits for the Rust event loop to end, but winit ignores
+    // the destroy event, so the main thread would hang and the app could never reopen.
+    @Override protected void onDestroy() {
+        android.os.Process.killProcess(android.os.Process.myPid());
+        super.onDestroy();
+    }
+
+    // Picked files are copied into the cache; copies from earlier runs are unreachable.
+    private void deleteOldImports() {
+        File[] old = getCacheDir().listFiles((dir, name) -> name.startsWith("velnosub-import-"));
+        if (old == null)
+            return;
+        new Thread(() -> {
+            for (File folder : old) {
+                File[] files = folder.listFiles();
+                if (files != null)
+                    for (File file : files)
+                        file.delete();
+                folder.delete();
+            }
+        }, "velnosub-cache").start();
     }
 
     public void closeEditor() {

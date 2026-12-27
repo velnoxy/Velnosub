@@ -99,24 +99,7 @@ fn kos(
 			});
 			// P8.1: Material Icons gömülü font — tüm menü/düğme ikonları.
 			// Ailelere SON sıradan eklenir; metin glifleri DejaVu'da kalır.
-			let mut fonts = egui::FontDefinitions::default();
-			fonts.font_data.insert(
-				"material".to_owned(),
-				std::sync::Arc::new(egui::FontData::from_static(include_bytes!(
-					"../assets/MaterialIcons-Regular.ttf"
-				))),
-			);
-			for aile in [
-				egui::FontFamily::Proportional,
-				egui::FontFamily::Monospace,
-			] {
-				fonts
-					.families
-					.entry(aile)
-					.or_default()
-					.push("material".to_owned());
-			}
-			cc.egui_ctx.set_fonts(fonts);
+			cc.egui_ctx.set_fonts(yazi_tipleri());
 			Ok(Box::new(abi::GridApp::new(open, save)))
 		}),
 	) {
@@ -194,6 +177,20 @@ extern "C" fn lib_yuklendi_isareti() {
 #[cfg(target_os = "android")]
 static DOCUMENT_ACTIVITY: std::sync::Mutex<Option<android_activity::AndroidApp>> =
 	std::sync::Mutex::new(None);
+
+/// Sistem çubukları ve klavyenin pencereden kapladığı pay: sol, üst, sağ, alt (piksel).
+#[cfg(target_os = "android")]
+pub(crate) static KENARLAR: std::sync::Mutex<[i32; 4]> = std::sync::Mutex::new([0; 4]);
+
+/// `DocumentActivity.insetsChanged`; `jint` i32 olduğundan `jni` paketine gerek yok.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "C" fn Java_com_velnoxy_velnosubui_DocumentActivity_insetsChanged(
+	_env: *mut std::ffi::c_void, _sinif: *mut std::ffi::c_void, sol: i32, ust: i32, sag: i32, alt: i32,
+) {
+	*KENARLAR.lock().unwrap_or_else(|e| e.into_inner()) = [sol, ust, sag, alt];
+	abi::belge_arayuzunu_uyandir();
+}
 
 #[cfg(target_os = "android")]
 #[no_mangle]
@@ -324,5 +321,35 @@ fn varlik_yaz(app: &android_activity::AndroidApp, ad: &str, hedef: &std::path::P
 			"velnosub: asset kopyası olmaz {ad} → {}: {e}",
 			hedef.display()
 		);
+	}
+}
+
+/// egui yazı tipleri, simgeler ve normal ailede bulunmayan ⋯ → ▼ için Hack yedeği.
+fn yazi_tipleri() -> eframe::egui::FontDefinitions {
+	let mut fonts = eframe::egui::FontDefinitions::default();
+	fonts.font_data.insert(
+		"material".to_owned(),
+		std::sync::Arc::new(eframe::egui::FontData::from_static(include_bytes!("../assets/MaterialIcons-Regular.ttf"))),
+	);
+	// Simgeler sona eklenir; metin glifleri asıl yazı tiplerinde kalır.
+	for aile in [eframe::egui::FontFamily::Proportional, eframe::egui::FontFamily::Monospace] {
+		fonts.families.entry(aile).or_default().push("material".to_owned());
+	}
+	fonts.families.entry(eframe::egui::FontFamily::Proportional).or_default().push("Hack".to_owned());
+	fonts
+}
+
+#[cfg(test)]
+mod yazi_tipi_testleri {
+	#[test]
+	fn arayuz_karakterleri_kutu_cikmaz() {
+		let ctx = eframe::egui::Context::default();
+		ctx.set_fonts(super::yazi_tipleri());
+		ctx.run_ui(eframe::egui::RawInput::default(), |_| {}).textures_delta.clear();
+		for aile in [eframe::egui::FontId::proportional(14.0), eframe::egui::FontId::monospace(14.0)] {
+			for harf in "⋯→▼…—·×ğĞıİşŞ".chars() {
+				assert!(ctx.fonts_mut(|f| f.has_glyph(&aile, harf)), "{aile:?} {harf}");
+			}
+		}
 	}
 }

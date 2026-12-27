@@ -100,7 +100,7 @@ impl GridApp {
 	}
 
 	fn kapsayici_videosu(&mut self, yol: &str) {
-		if !cfg!(target_os = "android") && !matches!(uzanti(yol).as_str(), "mka" | "mks")
+		if !matches!(uzanti(yol).as_str(), "mka" | "mks")
 			&& self.video.as_ref().is_none_or(|video| video.yol != yol) {
 			self.video_ac(yol);
 		}
@@ -121,7 +121,7 @@ impl GridApp {
 				let video_acik = self.video.as_ref().is_some_and(|video| video.yol == yol) || matches!(uzanti(&yol).as_str(), "mka" | "mks");
 				let (mut secilen, mut yalniz_video, mut vazgec) = (None, false, false);
 				let yanit = egui::Modal::new(egui::Id::unique("kapsayici")).show(ctx, |ui| {
-					ui.set_max_width(460.0);
+					ui.set_max_width((ctx.content_rect().width() - 52.0).clamp(150.0, 460.0));
 					ui.heading(if akislar.is_empty() { "Açılabilecek altyazı yok" } else { "Hangi altyazı açılsın?" });
 					ui.label(RichText::new(std::path::Path::new(&yol).file_name().unwrap_or_default().to_string_lossy()).weak());
 					if akislar.is_empty() { ui.label("Dosyada metin altyazı bulunamadı. Resim tabanlı altyazılar (PGS, VobSub) açılamaz."); }

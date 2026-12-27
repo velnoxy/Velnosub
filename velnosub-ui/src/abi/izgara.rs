@@ -116,9 +116,13 @@ impl GridApp {
 					}
 					continue;
 				}
+				let secili = self.secili == Some(i);
+				let gorsel = ui.visuals();
+				let zemin = if secili { gorsel.text_edit_bg_color().lerp_to_gamma(gorsel.selection.bg_fill, 0.3) } else { gorsel.text_edit_bg_color() };
 				let row = &mut self.rows[i];
-				ui.label(format!("{} → {}", row.bas, row.son));
-				let response = ui.add(TextEdit::singleline(&mut row.text).desired_width(f32::INFINITY));
+				let zaman = RichText::new(format!("{} → {}", row.bas, row.son));
+				ui.label(if secili { zaman.strong() } else { zaman });
+				let response = ui.add(TextEdit::singleline(&mut row.text).background_color(zemin).desired_width(f32::INFINITY));
 				if response.clicked() || response.gained_focus() { self.secili = Some(i); }
 				if response.changed() { edits.push(Yazi::Metin(i)); }
 			}

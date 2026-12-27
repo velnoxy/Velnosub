@@ -466,7 +466,7 @@ impl GridApp {
 		}
 		let bagli = self.ek.bagli_sonrasi.take().filter(|bagli| bagli.video == yol);
 		let bagli_ses = bagli.as_ref().is_some_and(|bagli| !bagli.ses.is_empty());
-		if ayarlar::acik("Video/Open Audio") && !bagli_ses && !yol.starts_with('?') && !cfg!(target_os = "android")
+		if ayarlar::acik("Video/Open Audio") && !bagli_ses && !yol.starts_with('?')
 			&& self.audio.as_ref().is_none_or(|ses| ses.path != yol) {
 			self.ses_ac(&yol);
 			self.ek.ses_sessiz = true;
@@ -1131,6 +1131,7 @@ impl GridApp {
 		if self.secili != Some(sec.satir) { return; }
 		let (mut acik, mut uygula, mut damlalik) = (true, false, false);
 		let baslik = ["Ana renk", "İkincil renk", "Kontur rengi", "Gölge rengi"][usize::from(sec.sira) - 1];
+		if escape_kapatir(ctx, egui::Id::unique("renk-sec")) { acik = false; }
 		egui::Window::new(baslik).id(egui::Id::unique("renk-sec")).open(&mut acik).resizable(false).show(ctx, |ui| {
 			egui::color_picker::color_picker_color32(ui, &mut sec.renk, egui::color_picker::Alpha::OnlyBlend);
 			ui.horizontal(|ui| {
@@ -1395,7 +1396,7 @@ impl GridApp {
 		self.kapsayici_penceresi(ctx);
 		if let Some(bagli) = self.ek.bagli_soru.take() {
 			let mut yanit = None;
-			egui::Modal::new(egui::Id::unique("bagli-dosyalar")).show(ctx, |ui| {
+			let pencere = egui::Modal::new(egui::Id::unique("bagli-dosyalar")).show(ctx, |ui| {
 				ui.heading("Bağlı dosyalar açılsın mı?");
 				for yol in [&bagli.video, &bagli.ses, &bagli.zaman, &bagli.ana_kare].into_iter().filter(|yol| !yol.is_empty() && *yol != "?video") { ui.label(yol); }
 				ui.horizontal(|ui| {
@@ -1403,6 +1404,7 @@ impl GridApp {
 					if ui.button("Açma").clicked() { yanit = Some(false); }
 				});
 			});
+			if pencere.should_close() { yanit = Some(false); }
 			match yanit {
 				Some(true) => self.baglilari_ac(bagli),
 				Some(false) => {}
@@ -1412,7 +1414,7 @@ impl GridApp {
 		if self.ek.cozunurluk_soru {
 			let boyutlar = self.script_size().zip(self.video.as_ref().map(|video| (video.w as i32, video.hgt as i32)));
 			let Some(((bx, by), (vx, vy))) = boyutlar else { self.ek.cozunurluk_soru = false; return };
-			egui::Modal::new(egui::Id::unique("cozunurluk")).show(ctx, |ui| {
+			let pencere = egui::Modal::new(egui::Id::unique("cozunurluk")).show(ctx, |ui| {
 				ui.heading("Altyazı ve video oranı farklı");
 				ui.label(format!("Altyazı {bx}×{by}, video {vx}×{vy}."));
 				ui.horizontal(|ui| {
@@ -1420,6 +1422,7 @@ impl GridApp {
 					if ui.button("Olduğu gibi bırak").clicked() { self.ek.cozunurluk_soru = false; }
 				});
 			});
+			if pencere.should_close() { self.ek.cozunurluk_soru = false; }
 		}
 	}
 
@@ -1764,12 +1767,72 @@ pub(super) fn renkli_metin(
 	ui.fonts_mut(|fontlar| fontlar.layout_job(is))
 }
 
+/// Ekrandaki en üst araç penceresi. egui'nin `top_layer_id`si kapanmış pencereleri de sayar.
+fn ust_pencere(ctx: &egui::Context) -> Option<egui::LayerId> {
+	ctx.memory(|bellek| {
+		let gorunen = bellek.areas().visible_layer_ids();
+		bellek.layer_ids().filter(|katman| katman.order == egui::Order::Middle && gorunen.contains(katman)).last()
+	})
+}
+
+fn escape_kapatir(ctx: &egui::Context, id: egui::Id) -> bool {
+	ust_pencere(ctx) == Some(egui::LayerId::new(egui::Order::Middle, id))
+		&& !egui::Popup::is_any_open(ctx) && ctx.input(|girdi| girdi.key_pressed(egui::Key::Escape))
+}
+
+/// Android'in Geri tuşu önce açık menüyü, sonra en üst pencereyi kapatır.
+/// `false`: kapatılacak bir şey yok, uygulamadan çıkılabilir.
+#[cfg_attr(not(any(test, target_os = "android")), allow(dead_code))]
+pub(super) fn geri_tusu(ctx: &egui::Context) -> bool {
+	if egui::Popup::is_any_open(ctx) {
+		egui::Popup::close_all(ctx);
+	} else if ctx.memory(|bellek| bellek.top_modal_layer().is_some()) || ust_pencere(ctx).is_some() {
+		ctx.input_mut(|girdi| girdi.events.push(egui::Event::Key {
+			key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE,
+		}));
+	} else {
+		return false;
+	}
+	true
+}
+
+#[cfg(test)]
+mod geri_testleri {
+	use super::*;
+
+	#[test]
+	fn geri_once_ust_pencereyi_sonra_alttakini_kapatir() {
+		let ctx = egui::Context::default();
+		let (mut a, mut b, mut soru) = (true, true, true);
+		let mut kare = |geri: bool| {
+			let mut tuketildi = None;
+			let mut cikti = ctx.run_ui(egui::RawInput::default(), |ui| {
+				let ctx = ui.ctx();
+				if geri { tuketildi = Some(geri_tusu(ctx)); }
+				if soru && egui::Modal::new(egui::Id::unique("soru")).show(ctx, |ui| ui.label("?")).should_close() { soru = false; return; }
+				if soru { return; }
+				if a { pencere(ctx, "A", &mut a).show(ctx, |ui| ui.label("a")); }
+				if b { pencere(ctx, "B", &mut b).show(ctx, |ui| ui.label("b")); }
+			});
+			cikti.textures_delta.clear();
+			(tuketildi, soru, a, b)
+		};
+		for _ in 0..3 { kare(false); }
+		assert_eq!(kare(true), (Some(true), false, true, true));
+		for _ in 0..3 { kare(false); }
+		assert_eq!(kare(true), (Some(true), false, true, false));
+		for _ in 0..3 { kare(false); }
+		assert_eq!(kare(true), (Some(true), false, false, false), "kapanan B, A'yı engellememeli");
+		for _ in 0..3 { kare(false); }
+		assert_eq!(kare(true).0, Some(false), "açık bir şey yokken uygulamadan çıkılır");
+	}
+}
+
 /// Araç pencerelerinin ortak kabuğu: menü çubuğunu örtmeyen ilk konum ve
 /// en üstteki pencereyi kapatan Escape.
 pub(super) fn pencere<'a>(ctx: &egui::Context, ad: &'a str, acik: &'a mut bool) -> egui::Window<'a> {
 	let id = egui::Id::unique(("pencere", ad));
-	let ustte = ctx.top_layer_id() == Some(egui::LayerId::new(egui::Order::Middle, id));
-	if ustte && !egui::Popup::is_any_open(ctx) && ctx.input(|girdi| girdi.key_pressed(egui::Key::Escape)) { *acik = false; }
+	if escape_kapatir(ctx, id) { *acik = false; }
 	let ekran = ctx.content_rect();
 	egui::Window::new(ad).id(id).open(acik)
 		.default_pos([(ekran.center().x - 260.0).max(ekran.left() + 8.0), ekran.top() + 90.0])

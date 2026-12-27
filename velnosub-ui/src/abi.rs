@@ -1783,6 +1783,9 @@ enum PendingDocumentAction {
 static DOCUMENT_UI: std::sync::Mutex<Option<egui::Context>> = std::sync::Mutex::new(None);
 
 #[cfg(target_os = "android")]
+pub(crate) fn belge_arayuzunu_uyandir() { wake_document_ui(); }
+
+#[cfg(target_os = "android")]
 extern "C" fn wake_document_ui() {
 	if let Ok(context) = DOCUMENT_UI.lock() {
 		if let Some(context) = context.as_ref() {
@@ -4389,7 +4392,8 @@ impl GridApp {
 		}
 		let st = unsafe { velnosub_abi_style_count(h) };
 		self.activate_document(h, Some(path));
-		self.note = format!("{path} — {ev} satır, {st} stil");
+		let ad = std::path::Path::new(path).file_name().unwrap_or_default().to_string_lossy();
+		self.note = format!("{ad} — {ev} satır, {st} stil");
 		// Aegisub gibi ilk Kaydet açılan dosyanın üzerine yazar. ASS dışındaki
 		// biçimler bilgi kaybettirebileceğinden yer sormaya devam eder.
 		if self.belge_bicimi() == "ass" && !cfg!(target_os = "android") && !self.onbellekte(path)
@@ -4743,7 +4747,7 @@ impl GridApp {
 						"Çıkmadan önce değişiklikleri kaydetmek ister misin?", "Kaydetmeden çık",
 					),
 				};
-				egui::Modal::new(egui::Id::unique("kaydedilmemis")).show(ctx, |ui| {
+				let yanit = egui::Modal::new(egui::Id::unique("kaydedilmemis")).show(ctx, |ui| {
 					ui.heading("Kaydedilmemiş değişiklikler");
 					ui.label(message);
 					ui.horizontal_wrapped(|ui| {
@@ -4761,6 +4765,7 @@ impl GridApp {
 						}
 					});
 				});
+				if yanit.should_close() { self.bekleyen_belge = None; }
 			}
 		}
 		if let Some(mut hedef) = self.kayit_hedefi.take() {
@@ -8450,8 +8455,16 @@ impl GridApp {
 				ui.spacing_mut().button_padding = egui::vec2(2.0, 4.0);
 				let width = ((ui.available_width() - 12.0) / 4.0).floor();
 				for (tab, icon, label) in sekmeler {
-					if ui.add(egui::Button::selectable(self.aktif == tab, format!("{icon}\n{label}"))
-						.min_size(egui::vec2(width, 52.0))).clicked() && self.aktif != tab {
+					let secili = self.aktif == tab;
+					let yanit = ui.add(egui::Button::selectable(secili, "").min_size(egui::vec2(width, 52.0)));
+					yanit.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, secili, label));
+					// İki satır ayrı çizilir; tek metin sola yaslanıp simgeyi kaydırıyordu.
+					let renk = ui.style().interact_selectable(&yanit, secili).text_color();
+					for (metin, boy, dy) in [(icon, 20.0, -10.0), (label, 13.0, 12.0)] {
+						ui.painter().text(yanit.rect.center() + egui::vec2(0.0, dy), egui::Align2::CENTER_CENTER,
+							metin, egui::FontId::proportional(boy), renk);
+					}
+					if yanit.clicked() && !secili {
 						self.stop_timeline_playback();
 						self.aktif = tab;
 					}
@@ -9433,6 +9446,12 @@ impl Drop for GridApp {
 }
 
 impl eframe::App for GridApp {
+	#[cfg(target_os = "android")]
+	fn raw_input_hook(&mut self, ctx: &egui::Context, girdi: &mut egui::RawInput) {
+		let [sol, ust, sag, alt] = crate::KENARLAR.lock().unwrap_or_else(|e| e.into_inner()).map(|px| px as f32 / ctx.pixels_per_point());
+		girdi.safe_area_insets = Some(egui::SafeAreaInsets(egui::epaint::MarginF32 { left: sol, right: sag, top: ust, bottom: alt }));
+	}
+
 	fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
 		#[cfg(windows)]
 		{
@@ -9506,7 +9525,7 @@ impl eframe::App for GridApp {
 					self.abort_macro(form);
 					return;
 				}
-				if self.bekleyen_belge.is_none() {
+				if !pencereler::geri_tusu(ui.ctx()) && self.bekleyen_belge.is_none() {
 					self.bekleyen_belge = Some(PendingDocumentAction::Close);
 					if !self.belge_degisti() {
 						self.finish_pending_document();
