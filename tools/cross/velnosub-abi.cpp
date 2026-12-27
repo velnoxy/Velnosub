@@ -2863,7 +2863,7 @@ int velnosub_abi_audio_file_open(const char *path) {
 
 // ---- P6.4: kutu-İÇİ metin altyazı (MKV S_TEXT/*, MP4 mov_text …) ------
 // (1) examine: medyadaki METİN altyazı akışlarını listeler ve
-//     <VELNOSUB_CACHE>/vs-subtracks.tsv'ye yazar (uidx\tcodec\tlang);
+//     <VELNOSUB_CACHE>/vs-subtracks.tsv'ye yazar (uidx\tcodec\tlang\tad);
 //     bitmap/PGS vb. resimli akışlar listede YOK (metinçevrilmez).
 // (2) extract: seçilen akışı çözer; olay hızları pkt.pts + display
 //     ofsetlerinden SRT satırlarına döşer; ass rect'lerin {…} imleri
@@ -2956,8 +2956,13 @@ extern "C" int velnosub_abi_subtitle_examine(const char *in_path) {
 			const char *ko = des && des->name ? des->name : "metin";
 			const AVDictionaryEntry *dil =
 			    av_dict_get(st->metadata, "language", nullptr, 0);
-			std::fprintf(cik, "%u\t%s\t%s\n", i, ko,
-			             dil && dil->value ? dil->value : "-");
+			const AVDictionaryEntry *baslik =
+			    av_dict_get(st->metadata, "title", nullptr, 0);
+			std::string ad = baslik && baslik->value ? baslik->value : "";
+			for (char &c : ad)
+				if (c == '\t' || c == '\r' || c == '\n') c = ' ';
+			std::fprintf(cik, "%u\t%s\t%s\t%s\n", i, ko,
+			             dil && dil->value ? dil->value : "-", ad.c_str());
 			++sayi;
 		}
 		std::fclose(cik);

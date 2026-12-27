@@ -48,6 +48,7 @@ pub(crate) const KOMUTLAR: &[Komut] = &[
 	// Dosya
 	y(Action::New, "subtitle/new", "Yeni altyazı", "Dosya", Her, |a, _| a.request_new_document()),
 	y(Action::Open, "subtitle/open", "Altyazı aç…", "Dosya", Her, |a, _| a.tarayici_ac(SecimTur::Altyazi)),
+	k("subtitle/open/video", "Videodan altyazı aç…", "Dosya", V, &[], |a, _| a.videodan_altyazi_ac()),
 	k("subtitle/open/autosave", "Kurtarma kopyası aç…", "Dosya", Her, &[], |a, _| a.kurtarma_listesi()),
 	k("subtitle/reload", "Yeniden aç", "Dosya", Her, &[], |a, _| a.yeniden_ac()),
 	y(Action::Save, "subtitle/save", "Kaydet", "Dosya", Her, |a, _| a.kaydet()),

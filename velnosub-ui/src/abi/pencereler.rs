@@ -26,7 +26,7 @@ extern "C" {
 	fn velnosub_abi_media_fonts(yol: *const c_char, klasor: *const c_char, veri: *mut std::ffi::c_void, al: MetinAl) -> c_int;
 }
 
-fn c_metin(metin: &str) -> Result<CString, String> { CString::new(metin).map_err(|hata| hata.to_string()) }
+pub(super) fn c_metin(metin: &str) -> Result<CString, String> { CString::new(metin).map_err(|hata| hata.to_string()) }
 
 fn bilgi_al(h: c_int, ad: &str) -> String {
 	let mut deger = String::new();
@@ -165,6 +165,8 @@ pub(super) struct EkDurum {
 	ozellik: Option<Vec<(&'static str, &'static str, String)>>,
 	stil_asistani: Option<String>,
 	kurtarma: Option<Vec<(PathBuf, String)>>,
+	/// MKV gibi bir dosyadan altyazı açılıyor: akış seçimi ya da çıkarma.
+	pub kapsayici: Option<super::kapsayici::Kapsayici>,
 	bagli_soru: Option<Bagli>,
 	bagli_sonrasi: Option<Bagli>,
 	cozunurluk_soru: bool,
@@ -399,6 +401,8 @@ impl GridApp {
 	pub(super) fn belge_acildi(&mut self, yol: &str) {
 		if self.onbellekte(yol) || cfg!(target_os = "android") { return; }
 		self.son_kullanilana_ekle("altyazi", yol);
+		// Kapsayıcı yedeklenmez (GB'larca olabilir); video olarak kendisi açılır.
+		if self.kapsayici_mi(yol) { return; }
 		if ayarlar::acik("App/Auto/Backup") {
 			if let Some(klasor) = self.yol_coz(&ayarlar::metin("Path/Auto/Backup")) {
 				let kaynak = Path::new(yol);
@@ -1388,6 +1392,7 @@ impl GridApp {
 	}
 
 	fn sorular(&mut self, ctx: &egui::Context) {
+		self.kapsayici_penceresi(ctx);
 		if let Some(bagli) = self.ek.bagli_soru.take() {
 			let mut yanit = None;
 			egui::Modal::new(egui::Id::unique("bagli-dosyalar")).show(ctx, |ui| {

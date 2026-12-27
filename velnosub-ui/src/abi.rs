@@ -106,6 +106,7 @@ mod ayarlar;
 mod cizim;
 mod gorsel;
 mod izgara;
+mod kapsayici;
 pub(crate) mod komutlar;
 mod pencereler;
 mod cozucu;
@@ -869,7 +870,6 @@ unsafe extern "C" fn read_row(
 	});
 }
 
-/// P4.3: açılı video kolu ve önizleme dokusu durumu.
 /// P6.4: önbellek dizini (C hattıyla aynı kural: VELNOSUB_CACHE →
 /// VELNOSUB_EXTDIR → boş-görece)
 fn alt_onbellek_ana() -> String {
@@ -882,32 +882,8 @@ fn alt_onbellek_ana() -> String {
 	String::new()
 }
 
-/// P6.4: examine'in yazdığı vs-subtracks.tsv okuması —
-/// (akış idx, codec, dil) üçlüleri
-fn alt_tsv_okes() -> Vec<(i64, String, String)> {
-	let ana = alt_onbellek_ana();
-	let yol = if ana.is_empty() {
-		std::path::PathBuf::from("vs-subtracks.tsv")
-	} else {
-		std::path::PathBuf::from(ana).join("vs-subtracks.tsv")
-	};
-	let Ok(veri) = std::fs::read(yol) else {
-		return Vec::new();
-	};
-	let metin = String::from_utf8_lossy(&veri).into_owned();
-	metin
-		.lines()
-		.filter_map(|s| {
-			let mut dil = s.splitn(3, '\t');
-			let i = dil.next()?.parse::<i64>().ok()?;
-			let ko = dil.next()?.trim().to_string();
-			let di = dil.next().unwrap_or("-").trim().to_string();
-			Some((i, ko, di))
-		})
-		.collect()
-}
-
-	pub struct VideoSection {
+/// P4.3: açılı video kolu ve önizleme dokusu durumu.
+pub struct VideoSection {
 	handle: c_int,
 	w: usize,
 	hgt: usize,
@@ -928,10 +904,10 @@ fn alt_tsv_okes() -> Vec<(i64, String, String)> {
 	alt: Option<(egui::TextureHandle, egui::Rect)>,
 	olcek_yuzdesi: Option<u16>,
 	preview_ratio: Option<f32>,
-	// P6.4: medya yolu iç altyazı seçici; akslar = (stream idx, codec, dil);
+	// P6.4: medya yolu ve içindeki metin altyazı akışı sayısı;
 	// oynatma çiftes (kare-timer) + birim kare biriktirici
 	yol: String,
-	akslar: Vec<(i64, String, String)>,
+	altyazi_akisi: usize,
 	oynat: bool,
 	son_tik: Option<std::time::Instant>,
 	// P7.1 aegisub player mantığı: birim = ms bekçisi (satır penceresi boyunca)
@@ -4374,14 +4350,23 @@ impl GridApp {
 	}
 
 	fn load(&mut self, path: &str) -> Result<(), String> {
+		if INIT_OK.get().copied().unwrap_or(false) && self.kapsayici_mi(path) && std::path::Path::new(path).is_file() {
+			self.kapsayicidan_ac(path);
+			return Ok(());
+		}
+		self.load_adiyla(path, path)
+	}
+
+	/// `dosya`yı okur, belgeyi `path` adıyla gösterir (MKV'den çıkarılan altyazı).
+	fn load_adiyla(&mut self, dosya: &str, path: &str) -> Result<(), String> {
 		if !INIT_OK.get().copied().unwrap_or(false) {
 			return Err("init olmadı (config yolu?)".into());
 		}
-		if !std::fs::metadata(path).map_err(|error| error.to_string())?.is_file() {
+		if !std::fs::metadata(dosya).map_err(|error| error.to_string())?.is_file() {
 			return Err("Altyazı yolu bir dosya değil".into());
 		}
-		let in_c = CString::new(path.to_string()).map_err(|e| e.to_string())?;
-		let encoding = CString::new(self.subtitle_encoding).unwrap();
+		let in_c = CString::new(dosya).map_err(|e| e.to_string())?;
+		let encoding = CString::new(if dosya == path { self.subtitle_encoding } else { "UTF-8" }).unwrap();
 		let h = document_io_result(
 			unsafe { velnosub_ui_open_document(in_c.as_ptr(), encoding.as_ptr()) },
 			"Altyazı dosyası okunamadı",
@@ -4813,7 +4798,6 @@ impl GridApp {
 	/// P4.3: video kolu aç; bir kare ertelendi (ui'da doku kurulumu).
 	fn load_video(&mut self, ctx: &egui::Context, ready: ReadyVideo) -> Result<(), String> {
 		let ReadyVideo { mut opened, path: ender, first_frame } = ready;
-		let yolu = CString::new(ender.as_str()).map_err(|e| e.to_string())?;
 		let h = opened.0.take().expect("video handle");
 		let (w, hgt, fps, kareler) = match video_geom(h) {
 			Ok(geom) => geom,
@@ -4882,7 +4866,7 @@ impl GridApp {
 			olcek_yuzdesi: None,
 			preview_ratio: None,
 			yol: ender,
-			akslar: Vec::new(),
+			altyazi_akisi: 0,
 			oynat: false,
 			son_tik: None,
 			birim: 0.0,
@@ -4890,19 +4874,8 @@ impl GridApp {
 			satir_uzun: 0,
 			coz_ms: 0,
 		});
-		// P6.4: iç altyazı akış taraması — YALNIZ SEÇİCİ kuralı (auto-load
-		// yok); metin kodekli akışlar sayılır, pane ComboBox'ından yüklenir
-		let sayi = unsafe { velnosub_abi_subtitle_examine(yolu.as_ptr()) };
 		self.note = format!("video açıldı: {w}x{hgt}, {kareler} kare");
-		if sayi > 0 {
-			let akslar = alt_tsv_okes();
-			if let Some(v) = self.video.as_mut() {
-				v.akslar = akslar;
-			}
-			self.note = format!(
-				"video açıldı: {w}x{hgt}, {kareler} kare — {sayi} metin altyazı akışı (pane'de seç)"
-			);
-		}
+		if let Some(video) = self.video.as_mut() { video.altyazi_akisi = kapsayici::akislari_oku(&video.yol).len(); }
 		self.video_acildi(ctx);
 		Ok(())
 	}
@@ -6587,7 +6560,7 @@ impl GridApp {
 		let satir_araligi = self.secili.and_then(|i| self.rows.get(i))
 			.and_then(|satir| Some((ass_ms(&satir.bas).ok()?, ass_ms(&satir.son).ok()?)));
 		let mut ist = VideoIstek { satir_araligi, oyn_son, oyn_d0, oyn_rate, oyn_toplam, ..Default::default() };
-		let mut aks_sec: Option<i64> = None;
+		let mut altyazi_ac = false;
 		let alta = !mobil && !compact;
 		if !alta {
 			self.video_denetimleri(ui, mobil, compact, false, &mut ist);
@@ -6721,29 +6694,8 @@ impl GridApp {
 			} else {
 				v.info.clone()
 			}).weak());
-			// P6.4: iç altyazı akışı seçici — YALNIZ SEÇİCİ (auto-load yok);
-			// seçim aks_sec'e yazılır, v-blok sonrası alt_yukle işler
-			if !v.akslar.is_empty() {
-				let akslar = v.akslar.clone();
-				ui.horizontal(|ha| {
-					ha.label(RichText::new("altyazı akışı:").weak());
-					egui::ComboBox::from_id_salt("ic-altyazi-akisi")
-						.selected_text(RichText::new("seç…").weak())
-						.show_ui(ha, |c| {
-							for (i, ko, di) in &akslar {
-								if c
-									.selectable_label(
-										true,
-										format!("akış {i}: {ko} {di}"),
-									)
-									.clicked()
-								{
-									aks_sec = Some(*i);
-								}
-							}
-						});
-				});
-			}
+			altyazi_ac = v.altyazi_akisi > 0
+				&& ui.button(format!("Videodan altyazı aç… ({} akış)", v.altyazi_akisi)).clicked();
 			ui.add_space(4.0);
 		}
 		if let Some(e) = ist.v_hata {
@@ -6780,9 +6732,7 @@ impl GridApp {
 				}
 			}
 		}
-		if let Some(aks) = aks_sec {
-			self.alt_yukle(aks);
-		}
+		if altyazi_ac { self.videodan_altyazi_ac(); }
 	}
 
 	fn ses_icerik(&mut self, ui: &mut egui::Ui, mobil: bool) {
@@ -8674,49 +8624,6 @@ impl GridApp {
 				ui.ctx().request_repaint_after(std::time::Duration::from_millis(120));
 			}
 		}
-	}
-
-	/// Kapsayıcıdaki ASS kaynaklarını biçim bilgisiyle aç.
-	fn alt_yukle(&mut self, aks: i64) {
-		if aks < 0 || aks > i32::MAX as i64 {
-			self.note = "akış numarası geçersiz".into();
-			return;
-		}
-		let Some(video) = self.video.as_ref() else { return };
-		let yol = video.yol.clone();
-		let ass = video.akslar.iter().any(|(i, codec, _)| *i == aks && codec == "ass");
-		let bicim = if ass { "ass" } else { "srt" };
-		let ana = alt_onbellek_ana();
-		let an = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-			.map_or(0, |sure| sure.as_nanos());
-		let cik = std::path::Path::new(&ana)
-			.join(format!("altyazi-{}-{an}-{aks}.{bicim}", std::process::id()))
-			.display().to_string();
-		let yolu = CString::new(yol).map_err(|e| e.to_string());
-		let srit = CString::new(cik.clone()).map_err(|e| e.to_string());
-		let (yolu, srit) = match (yolu, srit) {
-			(Ok(a), Ok(b)) => (a, b),
-			(Err(e), _) | (_, Err(e)) => {
-				self.note = format!("yol CString: {e}");
-				return;
-			}
-		};
-		let son = unsafe {
-			velnosub_abi_subtitle_extract(
-				yolu.as_ptr(),
-				aks as c_int,
-				srit.as_ptr(),
-			)
-		};
-		if son < 0 {
-			self.note = format!("altyazı akışı çıkarılamadı: {}", last_error());
-			return;
-		}
-		if let Err(e) = self.belge_ac(&cik) {
-			self.note = format!("altyazı yüklenemedi: {e}");
-			return;
-		}
-		self.note = format!("iç altyazı akışı {aks}: {son} olay ({bicim})");
 	}
 
 	/// P7.1: aegisub player mantığı — "aktif satırı oynat": pencere =
