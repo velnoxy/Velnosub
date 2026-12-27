@@ -148,6 +148,11 @@ pub(super) struct EkDurum {
 	font: Option<FontSec>,
 	hizala: Option<Hizala>,
 	git: Option<(i32, String)>,
+	/// Özel en-boy oranı penceresinin metni.
+	pub oran: Option<String>,
+	pub arti_gizli: bool,
+	/// Yakınlaştırılmış videoyu ortalama isteği.
+	pub video_ortala: bool,
 	ozellik: Option<Vec<(&'static str, &'static str, String)>>,
 	stil_asistani: Option<String>,
 	kurtarma: Option<Vec<(PathBuf, String)>>,
@@ -716,6 +721,7 @@ impl GridApp {
 		self.disa_aktar_penceresi(ctx);
 		self.bos_video_penceresi(ctx);
 		self.git_penceresi(ctx);
+		self.oran_penceresi(ctx);
 		self.renk_penceresi(ctx);
 		self.font_penceresi(ctx);
 		self.hizala_penceresi(ctx);
@@ -1248,11 +1254,13 @@ impl GridApp {
 		let Some(i) = self.secili else { return };
 		let mut acik = true;
 		let mut secilen = None;
+		let mut onizle = false;
 		let mut gec = 0;
 		pencere(ctx, "Stil asistanı", &mut acik).default_width(360.0).show(ctx, |ui| {
 			ui.label(format!("Satır {} / {} · {}", i + 1, self.rows.len(), self.rows[i].stil));
 			ui.label(RichText::new(islemler::etiketsiz(&self.rows[i].text).replace("\\N", "\n")).strong());
 			let yanit = ui.add(TextEdit::singleline(&mut yazilan).hint_text("Stil adının başını yaz, Enter ile uygula"));
+			ilk_odak(ui, &yanit);
 			let terim = yazilan.to_lowercase();
 			let uyan: Vec<&str> = self.stiller.iter().map(|stil| stil.name.as_str()).filter(|ad| ad.to_lowercase().starts_with(&terim)).collect();
 			if yanit.lost_focus() && ui.input(|girdi| girdi.key_pressed(egui::Key::Enter)) {
@@ -1263,11 +1271,23 @@ impl GridApp {
 				if ui.selectable_label(self.rows[i].stil == ad, ad).clicked() { secilen = Some(ad.to_owned()); }
 			});
 			ui.horizontal_wrapped(|ui| {
-				if ui.button("Önceki").clicked() { gec = -1; }
-				if ui.button("Sonraki").clicked() { gec = 1; }
+				// Aegisub: PageUp/PageDown satır değiştirir, F8 seçilen stili uygulayıp satırda kalır.
+				let tus = |tus| ui.input_mut(|girdi| girdi.consume_key(egui::Modifiers::NONE, tus));
+				let (onceki, sonraki) = (tus(egui::Key::PageUp), tus(egui::Key::PageDown));
+				onizle = tus(egui::Key::F8);
+				if ui.button("Önceki").on_hover_text("PageUp").clicked() || onceki { gec = -1; }
+				if ui.button("Sonraki").on_hover_text("PageDown").clicked() || sonraki { gec = 1; }
+				onizle |= ui.button("Uygula, satırda kal").on_hover_text("F8").clicked();
 				if ui.add_enabled(self.video.is_some(), egui::Button::new("Videoda oynat")).clicked() { self.oynat_komutu = Some(OynatKomutu::Satir); }
 			});
 		});
+		if onizle && !yazilan.is_empty() {
+			let terim = yazilan.to_lowercase();
+			let stil = self.stiller.iter().map(|stil| &stil.name).find(|ad| ad.to_lowercase().starts_with(&terim)).cloned();
+			if let Some(stil) = stil.filter(|stil| self.rows[i].stil != *stil) {
+				self.satirlari_duzenle(vec![i], "Stil uygulandı", |_, satir| satir.stil.clone_from(&stil));
+			}
+		}
 		if let Some(stil) = secilen {
 			if self.rows[i].stil != stil { self.satirlari_duzenle(vec![i], "Stil uygulandı", |_, satir| satir.stil.clone_from(&stil)); }
 			yazilan.clear();
@@ -1555,16 +1575,30 @@ impl GridApp {
 
 	// ---- kısayollar ----
 
-	pub(super) fn komut_listesi(&mut self, ui: &mut egui::Ui, sorgu: &str) -> Option<&'static super::komutlar::Komut> {
-		let terim = sorgu.trim().to_lowercase();
-		let mut secilen = None;
-		ScrollArea::vertical().max_height(360.0).auto_shrink([false, true]).show(ui, |ui| for komut in KOMUTLAR {
+	pub(super) fn komut_listesi(&mut self, ui: &mut egui::Ui, sorgu: &str, (yukari, asagi, enter): (usize, usize, bool)) -> Option<&'static super::komutlar::Komut> {
+		let terim = islemler::ara_sade(sorgu);
+		let uyan: Vec<_> = KOMUTLAR.iter().filter_map(|komut| {
 			let yer = komut.menu.replace('|', " › ");
 			let ad = if yer.is_empty() { komut.etiket.to_owned() } else { format!("{yer} › {}", komut.etiket) };
-			if !ad.to_lowercase().contains(&terim) { continue; }
-			let dugme = egui::Button::new(ad).shortcut_text(self.kisayol_metni(ui.ctx(), komut)).min_size(egui::vec2(ui.available_width(), 0.0));
-			if ui.add_enabled(self.kosul_uygun(komut.kosul), dugme).clicked() { secilen = Some(komut); }
+			let sade = islemler::ara_sade(&ad);
+			terim.split_whitespace().all(|kelime| sade.contains(kelime)).then_some((komut, ad))
+		}).collect();
+		// Oklar vurguyu taşır, Enter vurgulu komutu çalıştırır; sorgu değişince başa dönülür.
+		let id = egui::Id::unique("komut-paleti-sira");
+		let (eski, mut sira) = ui.data(|veri| veri.get_temp::<(String, usize)>(id)).unwrap_or_default();
+		if eski != terim { sira = 0; }
+		sira = (sira + asagi).saturating_sub(yukari).min(uyan.len().saturating_sub(1));
+		let tasindi = yukari + asagi > 0;
+		let mut secilen = None;
+		if uyan.is_empty() { ui.label("Eşleşen komut yok"); }
+		ScrollArea::vertical().max_height(360.0).auto_shrink([false, true]).show(ui, |ui| for (i, (komut, ad)) in uyan.into_iter().enumerate() {
+			let uygun = self.kosul_uygun(komut.kosul);
+			let dugme = egui::Button::selectable(i == sira, ad).shortcut_text(self.kisayol_metni(ui.ctx(), komut)).min_size(egui::vec2(ui.available_width(), 0.0));
+			let yanit = ui.add_enabled(uygun, dugme);
+			if i == sira && tasindi { yanit.scroll_to_me(None); }
+			if yanit.clicked() || (enter && uygun && i == sira) { secilen = Some(komut); }
 		});
+		ui.data_mut(|veri| veri.insert_temp(id, (terim, if secilen.is_some() { 0 } else { sira })));
 		secilen
 	}
 
@@ -1651,7 +1685,7 @@ pub(super) fn pencere<'a>(ctx: &egui::Context, ad: &'a str, acik: &'a mut bool) 
 }
 
 /// Pencere açıldığında ilk alana odaklanır; yoksa yazılanlar kısayol sayılırdı.
-fn ilk_odak(ui: &egui::Ui, yanit: &egui::Response) {
+pub(super) fn ilk_odak(ui: &egui::Ui, yanit: &egui::Response) {
 	let (id, simdi) = (yanit.id.with("ilk-odak"), ui.ctx().cumulative_pass_nr());
 	let once: Option<u64> = ui.data_mut(|veri| {
 		let once = veri.get_temp(id);

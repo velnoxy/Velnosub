@@ -289,7 +289,7 @@ impl GridApp {
 			.show(ctx, |ui| {
 				let dar = ui.available_width() < 520.0;
 				ui.add(TextEdit::singleline(&mut self.ek.tercih.ara).hint_text("Ayarlarda ara").desired_width(f32::INFINITY));
-				let terim = self.ek.tercih.ara.trim().to_lowercase();
+				let terim = crate::islemler::ara_sade(self.ek.tercih.ara.trim());
 				let (sayfa, secilen) = (self.ek.tercih.sayfa, std::cell::Cell::new(None));
 				let sayfalar = |ui: &mut egui::Ui| {
 					for (i, ad) in std::iter::once("Görünüm").chain(SAYFALAR.iter().map(|(ad, _)| *ad)).enumerate() {
@@ -354,7 +354,7 @@ impl GridApp {
 				if terim.is_empty() && i + 1 != self.ek.tercih.sayfa { continue; }
 				for (baslik, alanlar) in *bolumler {
 					let uyanlar: Vec<&Alan> = alanlar.iter()
-						.filter(|alan| terim.is_empty() || alan.etiket.to_lowercase().contains(terim)).collect();
+						.filter(|alan| terim.is_empty() || crate::islemler::ara_sade(alan.etiket).contains(terim)).collect();
 					if uyanlar.is_empty() { continue; }
 					bulundu = true;
 					ui.label(RichText::new(*baslik).strong());

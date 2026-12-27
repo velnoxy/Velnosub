@@ -772,6 +772,8 @@ int velnosub_abi_save(int h, const char *out_path) {
 		auto const out = utf8_path(out_path);
 		const SubtitleFormat *writer = SubtitleFormat::GetWriter(out);
 		if (!writer) { set_err("yazıcı bulunamadı: " + std::string(out_path)); return -1; }
+		// Aegisub gibi: art arda kayıtlarda kullanılmayan ek veriler dosyadan düşer.
+		g_ctx.at(h)->file.CleanExtradata();
 		writer->WriteFile(&g_ctx.at(h)->file, out, agi::vfr::Framerate(), "utf-8");
 		return 0;
 	}
@@ -4032,6 +4034,7 @@ int velnosub_abi_save_as(int h, const char *path, const char *encoding, double f
 		auto const yol = utf8_path(path);
 		auto yazici = SubtitleFormat::GetWriter(yol);
 		if (!yazici) { set_err("yazıcı bulunamadı: " + std::string(path)); return -1; }
+		g_ctx.at(h)->file.CleanExtradata();
 		yazici->WriteFile(&g_ctx.at(h)->file, yol,
 		                  fps > 0 ? agi::vfr::Framerate(fps) : agi::vfr::Framerate(), encoding);
 		return 0;

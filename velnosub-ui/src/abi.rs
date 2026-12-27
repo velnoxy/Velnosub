@@ -52,10 +52,12 @@ mod ikon {
 }
 
 mod ayarlar;
+mod gorsel;
 mod izgara;
 pub(crate) mod komutlar;
 mod pencereler;
 
+use gorsel::{TasiUc, VektorKip};
 use pencereler::{metin_duzenle, EkDurum, Gorunum};
 
 extern "C" {
@@ -826,6 +828,12 @@ struct Typeset {
 	vektor: Option<Vec<(f64, f64)>>,
 	vektor_hazir: bool,
 	vektor_surukle: Option<usize>,
+	vektor_kip: VektorKip,
+	/// Serbest çizimin betik koordinatındaki noktaları.
+	serbest: Vec<(f64, f64)>,
+	tasi_uc: Option<TasiUc>,
+	/// Ölçek tutamacı: `None` köşe (iki eksen), `true` yalnız x, `false` yalnız y.
+	olcek_eksen: Option<bool>,
 	frx: f64,
 	fry: f64,
 	xy_hazir: bool,
@@ -860,6 +868,10 @@ impl Typeset {
 			vektor: None,
 			vektor_hazir: false,
 			vektor_surukle: None,
+			vektor_kip: VektorKip::default(),
+			serbest: Vec::new(),
+			tasi_uc: None,
+			olcek_eksen: None,
 			frx: 0.0,
 			fry: 0.0,
 			xy_hazir: false,
@@ -885,6 +897,8 @@ impl Typeset {
 		self.clip_surukle = None;
 		self.vektor_surukle = None;
 		self.xy_surukle = None;
+		self.serbest.clear();
+		self.tasi_uc = None;
 		if let Some(edit) = &mut self.perspective { edit.drag = None; }
 		self.hata = None;
 		self.oniz_sifirla();
@@ -964,6 +978,18 @@ fn hiza_ankraj(bb: egui::Rect, hiza: i32) -> egui::Pos2 {
 		_ => bb.top(),
 	};
 	egui::pos2(x, y)
+}
+
+/// Kenar tutamacının kutudan uzaklığı; kısa satırlarda köşelerin altında kalmasın.
+const KENAR_PAYI: f32 = 18.0;
+
+/// Tek eksende ölçekleyen kenar tutamaçları: (yatay mı, yer). Çapanın
+/// üstüne düşen kenar ölçeklenemeyeceği için atlanır.
+fn olcek_kenarlari(bb: egui::Rect, pivot: egui::Pos2) -> Vec<(bool, egui::Pos2)> {
+	let bb = bb.expand(KENAR_PAYI);
+	[(true, bb.left_center()), (true, bb.right_center()), (false, bb.center_top()), (false, bb.center_bottom())].into_iter()
+		.filter(|(yatay, p)| if *yatay { (p.x - pivot.x).abs() > KENAR_PAYI + 8.0 } else { (p.y - pivot.y).abs() > KENAR_PAYI + 8.0 })
+		.collect()
 }
 
 /// Döndürme tutamacı: çizim kutusunun üst ortasından yukarı doğru.
@@ -2622,7 +2648,8 @@ impl GridApp {
 		let mut cancel = false;
 		let mut apply = false;
 		let mut step = 0;
-		egui::Modal::new(egui::Id::new("translation")).show(ctx, |ui| {
+		let mut oynat = false;
+		egui::Modal::new(egui::Id::unique("translation")).show(ctx, |ui| {
 			let width = (ctx.content_rect().width() - 52.0).clamp(150.0, 460.0);
 			ui.set_width(width);
 			ui.heading("Çeviri asistanı");
@@ -2630,7 +2657,22 @@ impl GridApp {
 			ui.label(RichText::new("Kaynak").strong().color(ui.visuals().text_color()));
 			ScrollArea::vertical().max_height(90.0).show(ui, |ui| { ui.label(source); });
 			ui.label(RichText::new("Çeviri").strong().color(ui.visuals().text_color()));
-			if ui.add(TextEdit::multiline(&mut draft).desired_width(width).hint_text("Çeviriyi yaz")).changed() {
+			// Aegisub tuşları: Enter ve PageDown sonraki, PageUp önceki, Insert kaynağı yazar, F8 oynatır.
+			let tus = |tus| ui.input_mut(|girdi| {
+				let yalin = girdi.events.iter().any(|olay| matches!(olay,
+					egui::Event::Key { key, pressed: true, modifiers, .. } if *key == tus && modifiers.is_none()));
+				yalin && girdi.consume_key(egui::Modifiers::NONE, tus)
+			});
+			if tus(egui::Key::Enter) || tus(egui::Key::PageDown) { step = 1; }
+			if tus(egui::Key::PageUp) { step = -1; }
+			let kaynak_yaz = tus(egui::Key::Insert);
+			oynat = tus(egui::Key::F8);
+			if kaynak_yaz { draft.push_str(source); }
+			let yanit = ui.add(TextEdit::multiline(&mut draft).desired_width(width).hint_text("Çeviriyi yaz")
+				.return_key(egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::Enter)));
+			pencereler::ilk_odak(ui, &yanit);
+			if step != 0 { yanit.request_focus(); }
+			if yanit.changed() || kaynak_yaz {
 				if draft == source {
 					state.drafts.remove(&key);
 				} else {
@@ -2640,13 +2682,23 @@ impl GridApp {
 			ui.horizontal_wrapped(|ui| {
 				if ui.add_enabled(state.row > 0 || state.block > 0, egui::Button::new("Önceki")).clicked() { step = -1; }
 				if ui.add_enabled(state.row + 1 < self.rows.len() || state.block + 1 < blocks.len(), egui::Button::new("Sonraki")).clicked() { step = 1; }
+				if self.video.is_some() && ui.button("Oynat").on_hover_text("F8").clicked() { oynat = true; }
 				if ui.button("Kaynağı kullan").clicked() {
 					state.drafts.remove(&key);
 				}
 				apply = ui.add_enabled(!state.drafts.is_empty(), egui::Button::new("Uygula")).clicked();
-				cancel = ui.button("Vazgeç").clicked();
+				cancel = ui.button("Vazgeç").on_hover_text("Yazılan çevirileri atar").clicked();
 			});
+			// Aegisub'da Esc pencereyi kapatır, o ana kadarki çeviriler kalır.
+			if ui.input_mut(|girdi| girdi.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+				apply = !state.drafts.is_empty();
+				cancel = !apply;
+			}
 		});
+		if oynat && self.video.is_some() {
+			self.secili = Some(state.row);
+			self.oynat_komutu = Some(OynatKomutu::Satir);
+		}
 		if apply {
 			if !self.apply_translation(&state) {
 				self.translation = Some(state);
@@ -2679,8 +2731,14 @@ impl GridApp {
 		let mut open = true;
 		let genislik = (ctx.content_rect().width() - 36.0).clamp(240.0, 520.0);
 		let selected = pencereler::pencere(ctx, "Komut paleti", &mut open).default_width(genislik).show(ctx, |ui| {
+			// Metin kutusundan önce alınır; yoksa Enter ve oklar kutuda kalırdı.
+			let tuslar = ui.input_mut(|girdi| (
+				girdi.count_and_consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
+				girdi.count_and_consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
+				girdi.consume_key(egui::Modifiers::NONE, egui::Key::Enter),
+			));
 			ui.add(TextEdit::singleline(&mut query).hint_text("Komut ara").desired_width(f32::INFINITY)).request_focus();
-			self.komut_listesi(ui, &query)
+			self.komut_listesi(ui, &query, tuslar)
 		}).and_then(|window| window.inner).flatten();
 		if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) { open = false; }
 		if let Some(komut) = selected {
@@ -4881,6 +4939,18 @@ impl GridApp {
 						ters_degis = true;
 					}
 				}
+				if arac == Some(Arac::Vektor) {
+					if let Some(t) = self.typeset.as_mut() {
+						let adi = gorsel::VEKTOR_KIPLERI.iter().find(|kip| kip.0 == t.vektor_kip).map_or("", |kip| kip.1);
+						let onceki = t.vektor_kip;
+						egui::ComboBox::from_id_salt("vektor-kip").selected_text(adi).show_ui(su, |ui| {
+							for (kip, ad, aciklama) in gorsel::VEKTOR_KIPLERI {
+								ui.selectable_value(&mut t.vektor_kip, kip, ad).on_hover_text(aciklama);
+							}
+						});
+						if t.vektor_kip != onceki { t.arac_sec(Arac::Vektor); }
+					}
+				}
 				if su.button(format!("{} kapat", ikon::CLOSE)).clicked() {
 					self.typeset = None;
 				}
@@ -5121,13 +5191,6 @@ impl GridApp {
 					}
 				}
 			}
-			if t.arac == Arac::Tasi
-				&& ass_tags::etiket_al(&metin, "move").is_some()
-			{
-				t.hata = Some(
-					"\\move satırı taşınamaz; önce \\move kaldırılmalı".into(),
-				);
-			}
 			let bbpx = match t.bbox {
 				Some(b) => b,
 				None => {
@@ -5201,14 +5264,39 @@ impl GridApp {
 				bb.left_bottom(),
 			];
 			if t.arac == Arac::Perspektif && t.perspective.is_none() {
-				let rotated = ["frx", "fry", "frz", "fr", "fax", "fay"].into_iter().any(|tag| {
-					ass_tags::etiket_al(&metin, tag).is_some_and(|value| {
-						sayilar_al(&value).first().is_some_and(|angle| angle.abs() > 0.001)
-					})
-				});
+				let sayi = |tag: &str| ass_tags::etiket_al(&metin, tag).and_then(|value| sayilar_al(&value).first().copied());
+				let rotated = ["frx", "fry", "frz", "fr", "fax", "fay"].into_iter()
+					.any(|tag| sayi(tag).is_some_and(|angle| angle.abs() > 0.001));
 				let animated = ["move", "t"].into_iter().any(|tag| ass_tags::etiket_al(&metin, tag).is_some());
-				if rotated || animated {
-					t.hata = Some("Perspektifi başlatmak için düz, hareketsiz bir satır seç".into());
+				if animated {
+					t.hata = Some("Perspektif için hareketsiz bir satır seç (\\move ve \\t olmadan)".into());
+				} else if rotated {
+					// Dönük satır: düz halinin kutusu ölçülür, köşeler etiketlerle izdüşürülür.
+					let mut duz = metin.clone();
+					for tag in ["frx", "fry", "frz", "fr", "fax", "fay", "org"] { duz = ass_tags::etiket_sil(&duz, tag); }
+					let mut tampon = vec![0u8; n];
+					let kutu = satir_metin_cek(h, sec, &duz, ms, &mut tampon).ok().and_then(|_| alfa_bbox(&tampon, gen, yuk));
+					let kurulan = kutu.and_then(|b| {
+						let (ox, oy) = (f64::from(t.script_w) / gen as f64, f64::from(t.script_h) / yuk as f64);
+						let bas = (f64::from(b.min.x) * ox, f64::from(b.min.y) * oy);
+						let boy = (f64::from(b.width()) * ox, f64::from(b.height()) * oy);
+						let olcek = (sayi("fscx").filter(|v| *v > 0.0).unwrap_or(stil_fscx) / 100.0,
+							sayi("fscy").filter(|v| *v > 0.0).unwrap_or(stil_fscy) / 100.0);
+						let capa = hiza_ankraj(b, hiza);
+						let konum = pos_ass.unwrap_or((f64::from(capa.x) * ox, f64::from(capa.y) * oy));
+						let anchor = ((konum.0 - bas.0) / boy.0, (konum.1 - bas.1) / boy.1);
+						let size = (boy.0 / olcek.0, boy.1 / olcek.1);
+						let donusum = crate::perspective::Transform {
+							origin: org_ass.unwrap_or(konum), position: konum, scale: olcek,
+							rotation: [sayi("frx").unwrap_or(0.0), sayi("fry").unwrap_or(0.0), sayi("frz").or_else(|| sayi("fr")).unwrap_or(0.0)],
+							shear: sayi("fax").unwrap_or(0.0),
+						};
+						Some((crate::perspective::project(&donusum, size, anchor, 312.5)?, size, anchor))
+					});
+					match kurulan {
+						Some((quad, size, anchor)) => t.perspective = Some(PerspectiveEdit { quad, size, anchor, text: metin.clone(), drag: None }),
+						None => t.hata = Some("Satırın perspektifi okunamadı".into()),
+					}
 				} else {
 					let quad = tutamaclar.map(|p| crate::visual_geom::ekran_to_ass(p.x, p.y, &e));
 					let width = quad[1].0 - quad[0].0;
@@ -5272,6 +5360,10 @@ impl GridApp {
 								(r.0, r.3),
 							]);
 							t.iclip = ic;
+						}
+						Ok(None) if t.vektor_kip != VektorKip::Surukle => {
+							t.vektor = Some(Vec::new());
+							t.iclip = false;
 						}
 						Ok(None) => {
 							t.vektor = Some(vec![
@@ -5350,21 +5442,30 @@ impl GridApp {
 				.and_then(|v| sayilar_al(&v).first().copied())
 				.unwrap_or(0.0);
 			if resp.drag_started() {
-				if let Some(p) = p {
+				// Sürükleme birkaç piksel sonra algılanır; tutulan yer basılan noktadır.
+				if let Some(p) = ui.input(|i| i.pointer.press_origin()).or(p) {
 					let mut basla = false;
 					match t.arac {
 						Arac::Tasi => {
-							if ass_tags::etiket_al(&metin, "move").is_some() {
-								t.hata = Some(
-									"\\move satırı taşınamaz; önce \\move kaldırılmalı"
-										.into(),
-								);
-							} else if bb.expand(8.0).contains(p) {
+							t.tasi_uc = gorsel::tasi_uclari(&metin).into_iter().find(|(_, uc)| {
+								let uc = crate::visual_geom::ass_to_ekran(uc.0, uc.1, &e);
+								crate::visual_geom::tutamac((p.x, p.y), uc, 14.0)
+							}).map(|(uc, _)| uc);
+							if t.tasi_uc.is_none() && bb.expand(8.0).contains(p) {
 								basla = true;
 							}
 						}
 						Arac::Olcek => {
+							t.olcek_eksen = None;
+							for (yatay, c) in olcek_kenarlari(bb, pivot) {
+								if crate::visual_geom::tutamac((p.x, p.y), (c.x, c.y), 14.0) {
+									basla = true;
+									t.olcek_eksen = Some(yatay);
+									break;
+								}
+							}
 							for c in tutamaclar {
+								if basla { break; }
 								if crate::visual_geom::tutamac(
 									(p.x, p.y),
 									(c.x, c.y),
@@ -5397,6 +5498,12 @@ impl GridApp {
 										break;
 									}
 								}
+							}
+						}
+						Arac::Vektor if t.vektor_kip != VektorKip::Surukle => {
+							t.serbest.clear();
+							if matches!(t.vektor_kip, VektorKip::Serbest | VektorKip::SerbestYumusak) {
+								t.serbest.push(crate::visual_geom::ekran_to_ass(p.x, p.y, &e));
 							}
 						}
 						Arac::Vektor => {
@@ -5455,6 +5562,19 @@ impl GridApp {
 							Arac::Tasi => {
 								t.oniz_ofs = p - s.bas_pointer;
 							}
+							Arac::Olcek if t.olcek_eksen.is_some() => {
+								let yatay = t.olcek_eksen == Some(true);
+								let (bas, simdi) = (s.bas_pointer - s.pivot, p - s.pivot);
+								let (bas, simdi) = if yatay { (bas.x, simdi.x) } else { (bas.y, simdi.y) };
+								// Oran tutamacın değil, kutu kenarının çapaya uzaklığıyla hesaplanır.
+								let pay = KENAR_PAYI * bas.signum();
+								let (bas, simdi) = (bas - pay, simdi - pay);
+								if bas.abs() > 4.0 {
+									let (ad, ilk) = if yatay { ("fscx", s.bas_fscx) } else { ("fscy", s.bas_fscy) };
+									let yeni = (ilk * f64::from((simdi / bas).clamp(0.05, 20.0))).max(10.0);
+									t.gecici = Some(ass_tags::etiket_yaz(&s.bas_metin, ad, &format!("{yeni:.1}")));
+								}
+							}
 							Arac::Olcek => {
 								let d0 = (s.bas_pointer - s.pivot).length();
 								if d0 > 4.0 {
@@ -5483,6 +5603,12 @@ impl GridApp {
 						}
 					}
 					match t.arac {
+						Arac::Tasi => if let Some(uc) = t.tasi_uc {
+							t.gecici = Some(gorsel::uc_tasi(&metin, uc, crate::visual_geom::ekran_to_ass(p.x, p.y, &e)));
+						},
+						Arac::Vektor if matches!(t.vektor_kip, VektorKip::Serbest | VektorKip::SerbestYumusak) => {
+							t.serbest.push(crate::visual_geom::ekran_to_ass(p.x, p.y, &e));
+						}
 						Arac::Clip => {
 							if let (Some(i), Some(mut r)) =
 								(t.clip_surukle, t.clip)
@@ -5570,6 +5696,13 @@ impl GridApp {
 			}
 			let mut out = None;
 			if resp.drag_stopped() {
+				if t.tasi_uc.take().is_some() { out = t.gecici.take(); }
+				if t.arac == Arac::Vektor && !t.serbest.is_empty() {
+					let pay = 1.5 / f64::from(e.olcek.max(1e-3));
+					let dugumler = crate::yol::serbest(&t.serbest, pay, t.vektor_kip == VektorKip::SerbestYumusak);
+					t.serbest.clear();
+					if !dugumler.is_empty() { out = Some(gorsel::yol_yaz(&metin, &dugumler, t.iclip)); }
+				}
 				if let Some(s) = t.surukleme.take() {
 					let p = p.unwrap_or(s.bas_pointer);
 					let yeni = match t.arac {
@@ -5586,24 +5719,9 @@ impl GridApp {
 							};
 							let dx = (p.x - s.bas_pointer.x) as f64 / kx;
 							let dy = (p.y - s.bas_pointer.y) as f64 / ky;
-							if ass_tags::etiket_al(&s.bas_metin, "move").is_some() {
-								t.hata = Some(
-									"\\move satırı taşınamaz; önce \\move kaldırılmalı"
-										.into(),
-								);
-								None
-							} else {
-								Some(ass_tags::etiket_yaz(
-									&s.bas_metin,
-									"pos",
-									&format!(
-										"({:.1},{:.1})",
-										s.bas_pos_ass.0 + dx,
-										s.bas_pos_ass.1 + dy
-									),
-								))
-							}
+							Some(gorsel::konum_kaydir(&s.bas_metin, (dx, dy), s.bas_pos_ass, false))
 						}
+						Arac::Olcek if t.olcek_eksen.take().is_some() => t.gecici.take(),
 						Arac::Olcek => {
 							let oran = t.oniz_olcek as f64;
 							let fx = (s.bas_fscx * oran).max(10.0);
@@ -5661,8 +5779,17 @@ impl GridApp {
 					}
 				}
 			}
+			if t.arac == Arac::Vektor && t.vektor_kip != VektorKip::Surukle && resp.clicked() {
+				if let Some(p) = p {
+					let yakin = 14.0 / f64::from(e.olcek.max(1e-3));
+					match gorsel::vektor_tikla(&metin, t.vektor_kip, crate::visual_geom::ekran_to_ass(p.x, p.y, &e), yakin, t.iclip) {
+						Ok(yeni) => out = yeni,
+						Err(hata) => t.hata = Some(hata),
+					}
+				}
+			}
 			// Vektör: kenara tıkla → nokta ekle; uzun bas/sağ tık → nokta sil.
-			if t.arac == Arac::Vektor && !ass_tags::complex_clip(&metin, if t.iclip { "iclip" } else { "clip" }) {
+			if t.arac == Arac::Vektor && t.vektor_kip == VektorKip::Surukle && !ass_tags::complex_clip(&metin, if t.iclip { "iclip" } else { "clip" }) {
 				if let Some(p) = p {
 					if let Some(ekran) = t.vektor.as_ref().map(|pts| {
 						pts.iter()
@@ -5792,8 +5919,32 @@ impl GridApp {
 					match t.arac {
 						Arac::Tasi => {
 							ciz.circle_filled(pivot + ofs, 3.0, sari);
+							let uclar = gorsel::tasi_uclari(t.gecici.as_deref().unwrap_or(&metin));
+							let ekran = |p: (f64, f64)| {
+								let (x, y) = crate::visual_geom::ass_to_ekran(p.0, p.1, &e);
+								egui::pos2(x, y)
+							};
+							if let [(TasiUc::Bas, bas), (TasiUc::Son, son), ..] = uclar[..] {
+								let (bas, son) = (ekran(bas) + ofs, ekran(son) + ofs);
+								let cizgi = egui::Stroke::new(1.5, sari);
+								ciz.line_segment([bas, son], cizgi);
+								let yon = (son - bas).normalized();
+								if yon != egui::Vec2::ZERO {
+									let uc = son - yon * 7.0;
+									for yan in [yon.rot90(), -yon.rot90()] { ciz.line_segment([uc, uc - yon * 9.0 + yan * 5.0], cizgi); }
+								}
+							}
+							for (uc, nokta) in uclar {
+								let merkez = uc == TasiUc::Merkez;
+								let nokta = ekran(nokta) + if merkez { egui::Vec2::ZERO } else { ofs };
+								let renk = if merkez { egui::Color32::from_rgb(110, 190, 255) } else { sari };
+								ciz.circle(nokta, 6.0, renk, egui::Stroke::new(1.0, egui::Color32::BLACK));
+							}
 						}
 						Arac::Olcek => {
+							for (_, c) in olcek_kenarlari(bb, pivot) {
+								ciz.rect_filled(egui::Rect::from_center_size(pv(c), egui::vec2(9.0, 9.0)), 1.0, sari);
+							}
 							for c in &kose {
 								ciz.circle_filled(*c, 6.0, sari);
 								ciz.circle_stroke(
@@ -5880,6 +6031,13 @@ impl GridApp {
 					}
 				}
 				Arac::Vektor => {
+					if t.serbest.len() > 1 {
+						let cizgi = t.serbest.iter().map(|p| {
+							let (x, y) = crate::visual_geom::ass_to_ekran(p.0, p.1, &e);
+							egui::pos2(x, y)
+						}).collect();
+						ciz.add(egui::Shape::line(cizgi, egui::Stroke::new(1.8, sari)));
+					}
 					if let Some(pts) = t.vektor.as_ref() {
 						let ekran: Vec<egui::Pos2> = pts
 							.iter()
@@ -6010,7 +6168,7 @@ impl GridApp {
 			out
 		};
 		if let Some(yeni) = commit {
-			self.typeset_uygula(sec, yeni);
+			self.typeset_yay(sec, yeni);
 		}
 	}
 
@@ -6371,7 +6529,11 @@ impl GridApp {
 				},
 				..Default::default()
 			};
-			egui::ScrollArea::both()
+			let mut kaydirma = egui::ScrollArea::both();
+			if std::mem::take(&mut self.ek.video_ortala) {
+				kaydirma = kaydirma.scroll_offset(egui::vec2((size[0] - panel[0]).max(0.0), (size[1] - panel[1]).max(0.0)) * 0.5);
+			}
+			kaydirma
 				.id_salt(("video-frame", video_handle))
 				.max_width(panel[0])
 				.max_height(panel[1])
@@ -6389,6 +6551,10 @@ impl GridApp {
 						let oran = (fare - rect.min) / rect.size();
 						self.ek.video_fare = Some(((oran.x * betik.0 as f32) as i32, (oran.y * betik.1 as f32) as i32));
 					}
+					// Orta düğme, araç açıkken de görüntüyü kaydırır.
+					if frame.rect_contains_pointer(rect) && frame.input(|girdi| girdi.pointer.middle_down()) {
+						frame.scroll_with_delta(frame.input(|girdi| girdi.pointer.delta()));
+					}
 					if editing {
 						self.typeset_cek(frame, rect, width, height, ms);
 					} else if self.handle.is_some() && self.oniz.etki > 0 {
@@ -6400,6 +6566,7 @@ impl GridApp {
 							);
 						}
 					}
+					if !compact && !mobil && !editing && !self.ek.arti_gizli { self.arti_imlec(frame, rect, betik); }
 					if !compact && ayarlar::acik("Video/Overscan Mask") {
 						// Eylem güvenli alanının (%5) dışı kararır, yazı güvenli alanı (%10) çizgiyle görünür.
 						let ic = rect.shrink2(rect.size() * 0.05);
@@ -8180,12 +8347,12 @@ impl GridApp {
 		}
 		pencereler::pencere(ctx, "Klavye kısayolları", &mut open).vscroll(true).show(ctx, |ui| {
 			ui.add(TextEdit::singleline(&mut self.ek.kisayol_ara).hint_text("Komut ya da tuş ara"));
-			let terim = self.ek.kisayol_ara.to_lowercase();
+			let terim = crate::islemler::ara_sade(&self.ek.kisayol_ara);
 			let mut kaldir = None;
 			ScrollArea::vertical().max_height(360.0).show(ui, |ui| for (action, id, label, _) in crate::hotkeys::tumu() {
 				let keys = self.hotkeys.shortcuts(action).iter()
 					.map(|key| ctx.format_shortcut(key)).collect::<Vec<_>>().join(" / ");
-				if ![label, &keys].iter().any(|metin| metin.to_lowercase().contains(&terim)) { continue; }
+				if ![label, &keys].iter().any(|metin| crate::islemler::ara_sade(metin).contains(&terim)) { continue; }
 				ui.push_id(id, |ui| ui.horizontal_wrapped(|ui| {
 					ui.label(label);
 					let button = if self.hotkey_capture == Some(action) { "Tuşlara bas…" }

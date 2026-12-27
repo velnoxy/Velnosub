@@ -2,6 +2,7 @@
 //! kısayol listesini birlikte besler; kimlikler Aegisub'ın komut adlarıdır.
 
 use super::ayarlar;
+use super::gorsel::VektorKip;
 use super::pencereler::*;
 use super::*;
 use crate::hotkeys::Action;
@@ -221,7 +222,10 @@ pub(crate) const KOMUTLAR: &[Komut] = &[
 	k("video/aspect/full", "4:3", "Video|En-boy oranı", V, &[], |a, _| a.video_oran(Some(4.0 / 3.0))),
 	k("video/aspect/wide", "16:9", "Video|En-boy oranı", V, &[], |a, _| a.video_oran(Some(16.0 / 9.0))),
 	k("video/aspect/cinematic", "2.35:1", "Video|En-boy oranı", V, &[], |a, _| a.video_oran(Some(2.35))),
+	k("video/aspect/custom", "Özel…", "Video|En-boy oranı", V, &[], |a, _| a.oran_ac()),
+	k("video/pan_reset", "Videoyu ortala", "Video", V, &[], |a, _| a.ek.video_ortala = true),
 	k("video/show_overscan", "Güvenli alan maskesi", "Video", Her, &[], |a, _| a.ayar_cevir("Video/Overscan Mask", "Güvenli alan maskesi")),
+	k("video/tool/cross", "Artı imleç (çift tık konumlar)", "Video|Görsel araçlar", V, &[], |a, _| a.arti_sec()),
 	k("video/tool/drag", "Taşı", "Video|Görsel araçlar", V, &[], |a, c| a.gorsel_arac(c, Arac::Tasi)),
 	k("video/tool/scale", "Ölçekle", "Video|Görsel araçlar", V, &[], |a, c| a.gorsel_arac(c, Arac::Olcek)),
 	k("video/tool/rotate/z", "Z ekseninde döndür", "Video|Görsel araçlar", V, &[], |a, c| a.gorsel_arac(c, Arac::ZDondur)),
@@ -229,6 +233,14 @@ pub(crate) const KOMUTLAR: &[Komut] = &[
 	k("video/tool/perspective", "Perspektif", "Video|Görsel araçlar", V, &[], |a, c| a.gorsel_arac(c, Arac::Perspektif)),
 	k("video/tool/clip", "Dikdörtgen kırpma", "Video|Görsel araçlar", V, &[], |a, c| a.gorsel_arac(c, Arac::Clip)),
 	k("video/tool/vector_clip", "Vektör kırpma", "Video|Görsel araçlar", V, &[], |a, c| a.gorsel_arac(c, Arac::Vektor)),
+	k("video/tool/vclip/drag", "Noktaları sürükle", "Video|Vektör kırpma kipi", V, &[], |a, c| a.vektor_kipi_sec(c, VektorKip::Surukle)),
+	k("video/tool/vclip/line", "Çizgi ekle", "Video|Vektör kırpma kipi", V, &[], |a, c| a.vektor_kipi_sec(c, VektorKip::Cizgi)),
+	k("video/tool/vclip/bicubic", "Eğri ekle", "Video|Vektör kırpma kipi", V, &[], |a, c| a.vektor_kipi_sec(c, VektorKip::Egri)),
+	k("video/tool/vclip/convert", "Çizgi / eğri dönüştür", "Video|Vektör kırpma kipi", V, &[], |a, c| a.vektor_kipi_sec(c, VektorKip::Donustur)),
+	k("video/tool/vclip/insert", "Nokta ekle", "Video|Vektör kırpma kipi", V, &[], |a, c| a.vektor_kipi_sec(c, VektorKip::Ekle)),
+	k("video/tool/vclip/remove", "Nokta sil", "Video|Vektör kırpma kipi", V, &[], |a, c| a.vektor_kipi_sec(c, VektorKip::Sil)),
+	k("video/tool/vclip/freehand", "Serbest çizim", "Video|Vektör kırpma kipi", V, &[], |a, c| a.vektor_kipi_sec(c, VektorKip::Serbest)),
+	k("video/tool/vclip/freehand_smooth", "Yumuşak serbest çizim", "Video|Vektör kırpma kipi", V, &[], |a, c| a.vektor_kipi_sec(c, VektorKip::SerbestYumusak)),
 	k("timecode/open", "Timecode aç…", "Video|Zaman dosyaları", V, &[], |a, _| a.tarayici_ac(SecimTur::Timecodes)),
 	k("timecode/save", "Timecode kaydet…", "Video|Zaman dosyaları", V, &[], |a, _| a.zaman_dosyasi_kaydet(true)),
 	k("timecode/close", "Timecode kapat", "Video|Zaman dosyaları", V, &[], |a, _| a.zaman_dosyasi_kapat(true)),
@@ -295,6 +307,9 @@ pub(crate) const KOMUTLAR: &[Komut] = &[
 	}),
 	k("help/website", "Velnosub'ın GitHub sayfası", "Yardım", Her, &[], |_, c| {
 		c.open_url(egui::OpenUrl::new_tab("https://github.com/velnoxy/velnosub"));
+	}),
+	k("help/bugs", "Hata bildir (GitHub)", "Yardım", Her, &[], |_, c| {
+		c.open_url(egui::OpenUrl::new_tab("https://github.com/velnoxy/velnosub/issues"));
 	}),
 	y(Action::Palette, "app/palette", "Komut paleti…", "Yardım", Her, |a, _| a.command_query = Some(String::new())),
 	k("app/hotkeys", "Klavye kısayolları…", "Yardım", Her, &[], |a, _| a.hotkeys_window = true),
@@ -437,6 +452,7 @@ impl GridApp {
 				"grid/tags/simplify" => ayarlar::sayi("Subtitle/Grid/Hide Overrides") == 1,
 				"grid/tags/hide" => ayarlar::sayi("Subtitle/Grid/Hide Overrides") == 2,
 				"video/detach" => self.ek.ayrik_video,
+				"video/tool/cross" => self.typeset.is_none() && !self.ek.arti_gizli,
 				_ => return None,
 			}),
 		};
@@ -1212,7 +1228,7 @@ impl GridApp {
 		if let Some(video) = self.video.as_mut() { video.preview_ratio = oran; }
 	}
 
-	fn gorsel_arac(&mut self, ctx: &egui::Context, arac: Arac) {
+	pub(super) fn gorsel_arac(&mut self, ctx: &egui::Context, arac: Arac) {
 		let Some(i) = self.secili else { self.note = "Önce bir satır seç".into(); return };
 		if self.typeset.is_none() { self.typeset_basla(ctx, i); }
 		if let Some(typeset) = self.typeset.as_mut() { typeset.arac_sec(arac); }

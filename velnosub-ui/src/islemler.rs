@@ -38,6 +38,14 @@ pub(crate) fn saat_coz(metin: &str) -> Option<i64> {
 	Some(saat * 3_600_000 + dakika * 60_000 + (saniye * 1000.0).round() as i64)
 }
 
+/// Arama için sadeleştirme: küçük harf, Türkçe harfler ASCII karşılığıyla.
+/// `İ`nin `to_lowercase` sonucu iki karakterdir ve düz `i` ile eşleşmezdi.
+pub(crate) fn ara_sade(metin: &str) -> String {
+	metin.chars().flat_map(|c| match c {
+		'İ' | 'I' | 'ı' => 'i', 'Ş' | 'ş' => 's', 'Ç' | 'ç' => 'c', 'Ğ' | 'ğ' => 'g', 'Ü' | 'ü' => 'u', 'Ö' | 'ö' => 'o', c => c,
+	}.to_lowercase()).collect()
+}
+
 // ---- metin bölümleri -------------------------------------------------------
 
 /// Metni `{...}` blokları ve düz metin olarak böler: (etiket mi, aralık).
@@ -832,6 +840,12 @@ mod tests {
 		assert_eq!(zip.len(), 38 + 51 + 22);
 		assert_eq!(&zip[38..42], b"PK\x01\x02");
 		if let Ok(yol) = std::env::var("VELNOSUB_ZIP_SINAMA") { std::fs::write(yol, zip).unwrap(); }
+	}
+
+	#[test]
+	fn arama_turkce_harfleri_esler() {
+		assert_eq!(ara_sade("İlkinin AÇIK Işığı"), "ilkinin acik isigi");
+		assert_eq!(ara_sade("ILK"), ara_sade("ilk"));
 	}
 
 	#[test]
