@@ -1326,12 +1326,12 @@ static int kare_yaz(RCtx &r, ASS_Track *track, int ms, unsigned char *buf, int n
 	}
 	int change = 0;
 	ASS_Image *imgs = ::ass_render_frame(r.ren, track, ms, &change);
-	// P4.6 dilim 2: iç kare artık DİZGİ alfa tutar (0xAARRGGBB; zemin
+	// P4.6 dilim 2: kare DİZGİ alfa tutar (bayt sırası R,G,B,A; zemin
 	// alfa 0) — egui video üstüne gerçek saydamlayış işlemiyle biner.
 	// over kompozit (dizgi alfa): out_a = sa + da*(255-sa)/255,
 	// out_rgb = (src*sa + dst*da*(255-sa)/255)/out_a. [AB9] glyph sayacı
 	// etki koşuluna bağlı olduğu için sayı birebir kalır.
-	std::vector<uint32_t> kare(static_cast<size_t>(r.gen) * r.yuk, 0u);
+	std::memset(buf, 0, static_cast<size_t>(n));
 	unsigned long glyphs = 0;
 	for (ASS_Image *img = imgs; img; img = img->next) {
 		if (!img->bitmap || img->w <= 0 || img->h <= 0) continue;
@@ -1352,27 +1352,18 @@ static int kare_yaz(RCtx &r, ASS_Track *track, int ms, unsigned char *buf, int n
 				unsigned etki = row[xx] * (255u - alfa) / 255u;
 				if (!etki) continue;
 				++glyphs;
-				uint32_t &dst = kare[static_cast<size_t>(py) * r.gen + px];
-				unsigned da = (dst >> 24) & 0xFF;
-				unsigned dr = (dst >> 16) & 0xFF, dg = (dst >> 8) & 0xFF,
-				         db = dst & 0xFF;
+				unsigned char *dst = buf + (static_cast<size_t>(py) * r.gen + px) * 4;
+				unsigned dr = dst[0], dg = dst[1], db = dst[2], da = dst[3];
 				unsigned w1 = da * (255u - etki) / 255u;
 				unsigned oa = etki + w1;
 				dr = (kr * etki + dr * w1) / oa;
 				dg = (kg * etki + dg * w1) / oa;
 				db = (kb * etki + db * w1) / oa;
-				dst = (oa << 24) | (dr << 16) | (dg << 8) | db;
+				dst[0] = static_cast<unsigned char>(dr);
+				dst[1] = static_cast<unsigned char>(dg);
+				dst[2] = static_cast<unsigned char>(db);
+				dst[3] = static_cast<unsigned char>(oa);
 			}
-		}
-	}
-	for (int y = 0; y < r.yuk; ++y) {
-		unsigned char *satir = buf + (static_cast<size_t>(y) * r.gen) * 4;
-		for (int x = 0; x < r.gen; ++x) {
-			uint32_t p = kare[static_cast<size_t>(y) * r.gen + x];
-			satir[x * 4 + 0] = static_cast<unsigned char>((p >> 16) & 0xFF);
-			satir[x * 4 + 1] = static_cast<unsigned char>((p >> 8) & 0xFF);
-			satir[x * 4 + 2] = static_cast<unsigned char>(p & 0xFF);
-			satir[x * 4 + 3] = static_cast<unsigned char>((p >> 24) & 0xFF);
 		}
 	}
 	return static_cast<int>(glyphs);

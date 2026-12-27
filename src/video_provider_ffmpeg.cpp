@@ -310,6 +310,9 @@ private:
 		AVStream *st = fmt->streams[stream_idx];
 
 		codec_ctx = avcodec_alloc_context3(codec);
+		// FFmpeg'in varsayılanı tek iş parçacığıdır; 0 çekirdek sayısına göre seçer.
+		// 1080p HEVC'de konuma gitmek tek çekirdekle bir saniyeyi buluyordu.
+		if (codec_ctx) codec_ctx->thread_count = 0;
 		if (!codec_ctx || avcodec_parameters_to_context(codec_ctx, st->codecpar) < 0 ||
 		    avcodec_open2(codec_ctx, codec, nullptr) < 0)
 			throw VideoOpenError("ffmpeg video provider: codec zinciri kurulamadı");
