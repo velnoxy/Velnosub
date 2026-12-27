@@ -36,6 +36,7 @@ const fn y(eylem: Action, kimlik: &'static str, etiket: &'static str, menu: &'st
 	Komut { kimlik, etiket, menu, kosul, tuslar: &[], yerlesik: Some(eylem), is }
 }
 
+use super::perspektif::PerspektifKip;
 use Kosul::{Her, Satir as S, Ses, Video as V};
 const YOK: Modifiers = Modifiers::NONE;
 const CT: Modifiers = Modifiers::COMMAND;
@@ -232,6 +233,13 @@ pub(crate) const KOMUTLAR: &[Komut] = &[
 	k("video/tool/rotate/z", "Z ekseninde döndür", "Video|Görsel araçlar", V, &[], |a, c| a.gorsel_arac(c, Arac::ZDondur)),
 	k("video/tool/rotate/xy", "XY ekseninde döndür", "Video|Görsel araçlar", V, &[], |a, c| a.gorsel_arac(c, Arac::XY)),
 	k("video/tool/perspective", "Perspektif", "Video|Görsel araçlar", V, &[], |a, c| a.gorsel_arac(c, Arac::Perspektif)),
+	k("video/tool/perspective/plane", "Dış düzlem", "Video|Perspektif kipi", V, &[], |a, c| a.perspektif_kipi(c, PerspektifKip::Dis)),
+	k("video/tool/perspective/lock_outer", "Dışı kilitle", "Video|Perspektif kipi", V, &[], |a, c| a.perspektif_kipi(c, PerspektifKip::Kilit)),
+	k("video/tool/perspective/grid", "3B ızgara", "Video|Perspektif kipi", V, &[], |a, c| a.perspektif_kipi(c, PerspektifKip::Izgara)),
+	k("video/tool/perspective/orgmode/center", "\\org ortada", "Video|Perspektif kipi", V, &[], |a, c| a.perspektif_kipi(c, PerspektifKip::Merkez(0))),
+	k("video/tool/perspective/orgmode/nofax", "\\fax'sız \\org", "Video|Perspektif kipi", V, &[], |a, c| a.perspektif_kipi(c, PerspektifKip::Merkez(1))),
+	k("video/tool/perspective/orgmode/keep", "\\org'u koru", "Video|Perspektif kipi", V, &[], |a, c| a.perspektif_kipi(c, PerspektifKip::Merkez(2))),
+	k("video/tool/perspective/orgmode/cycle", "Sonraki \\org kipi", "Video|Perspektif kipi", V, &[], |a, c| a.perspektif_kipi(c, PerspektifKip::Sonraki)),
 	k("video/tool/clip", "Dikdörtgen kırpma", "Video|Görsel araçlar", V, &[], |a, c| a.gorsel_arac(c, Arac::Clip)),
 	k("video/tool/vector_clip", "Vektör kırpma", "Video|Görsel araçlar", V, &[], |a, c| a.gorsel_arac(c, Arac::Vektor)),
 	k("video/tool/vclip/drag", "Noktaları sürükle", "Video|Vektör kırpma kipi", V, &[], |a, c| a.vektor_kipi_sec(c, VektorKip::Surukle)),

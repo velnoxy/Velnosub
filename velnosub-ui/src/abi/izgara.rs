@@ -148,6 +148,27 @@ impl GridApp {
 		self.ek.capa = Some(i);
 	}
 
+	/// Sürükleyerek seçim `i` satırından başlar; Shift eski çapayı, Ctrl eski seçimi korur.
+	pub(super) fn surukle_basla(&mut self, i: usize, tuslar: egui::Modifiers) {
+		let ekle = tuslar.command || self.ek.coklu_kip;
+		if tuslar.shift || !(ekle && self.multi_select && self.marked_rows.contains(&i)) { self.satir_tikla(i, tuslar); }
+		// Tek seçili satırda Ctrl seçimi kaldırır; sürükleme onu yine kapsar.
+		if ekle { self.marked_rows.insert(i); }
+		if !tuslar.shift { self.ek.capa = Some(i); }
+		self.secili = Some(i);
+		self.ek.grid_surukle = Some((self.ek.capa.unwrap_or(i), i, ekle));
+	}
+
+	/// İmleç başka satıra geçince seçim çapadan oraya uzanır.
+	pub(super) fn surukle_uzat(&mut self, i: usize) {
+		let Some((capa, son, ekle)) = self.ek.grid_surukle else { return };
+		if son == i { return; }
+		self.ek.grid_surukle = Some((capa, i, ekle));
+		if i == capa && !ekle && !self.ek.coklu_kip { self.satir_tikla(i, egui::Modifiers::NONE); return; }
+		self.ek.capa = Some(capa);
+		self.satir_tikla(i, if ekle { egui::Modifiers::SHIFT | egui::Modifiers::COMMAND } else { egui::Modifiers::SHIFT });
+	}
+
 	fn classic_grid(&mut self, ui: &mut egui::Ui) {
 		let row_height = if cfg!(target_os = "android") { 31.0 } else { 24.0 };
 		let min_width: f32 = SUTUNLAR.iter().map(|sutun| sutun.1).sum();
@@ -172,6 +193,12 @@ impl GridApp {
 		let zaman = |row: &Row| (ass_ms(&row.bas).unwrap_or(0), ass_ms(&row.son).unwrap_or(0));
 		let aktif_zaman = self.secili.and_then(|i| self.rows.get(i)).map(zaman);
 		let mut tiklanan = None;
+		// Dokunmatikte sürükleme listeyi kaydırır, seçmez.
+		let fareyle = !cfg!(target_os = "android") && !ui.input(|girdi| girdi.any_touches());
+		let algi = if fareyle { egui::Sense::click_and_drag() } else { egui::Sense::click() };
+		if !ui.input(|girdi| girdi.pointer.primary_down()) { self.ek.grid_surukle = None; }
+		let mut baslayan = None;
+		let mut varilan = None;
 		let mut cift = false;
 		let mut kat_tik = false;
 		let mut komut: Option<&'static Komut> = None;
@@ -191,11 +218,13 @@ impl GridApp {
 				let ust = ui.cursor().top() - ilk as f32 * adim;
 				for sira in visible {
 					let Some(&i) = self.ek.gorunur.get(sira) else { break };
-					let (rect, response) = ui.allocate_exact_size(egui::vec2(width, row_height), egui::Sense::click());
+					let (rect, response) = ui.allocate_exact_size(egui::vec2(width, row_height), algi);
 					let row = &self.rows[i];
 					let selected = if self.multi_select { self.marked_rows.contains(&i) } else { self.secili == Some(i) };
 					let kat = self.ek.katlar.iter().find(|kat| kat.bas == i);
-					if response.clicked() {
+					if response.drag_started_by(egui::PointerButton::Primary) {
+						baslayan = Some((i, ui.input(|girdi| girdi.modifiers)));
+					} else if response.clicked() {
 						tiklanan = Some((i, tik_tuslari(ui)));
 						// Farklı satırlara art arda tıklama çift tık sayılmaz.
 						cift = response.double_clicked() && self.ek.capa == Some(i);
@@ -252,6 +281,21 @@ impl GridApp {
 						}
 					});
 				}
+				let fare = ui.input(|girdi| girdi.pointer.latest_pos());
+				if let Some(fare) = fare.filter(|_| self.ek.grid_surukle.is_some() || baslayan.is_some()) {
+					let gorunen = ui.clip_rect().y_range();
+					let y = fare.y.clamp(gorunen.min, (gorunen.max - 1.0).max(gorunen.min));
+					let sira = ((y - ust) / adim).max(0.0) as usize;
+					varilan = self.ek.gorunur.get(sira.min(self.ek.gorunur.len().saturating_sub(1))).copied();
+					// Kenarın dışına çıktıkça liste hızlanarak kayar.
+					let tasma = fare.y - y;
+					if tasma.abs() >= 1.0 {
+						let hiz = (tasma.abs() * 10.0).clamp(80.0, 1500.0) * tasma.signum();
+						let sure = ui.input(|girdi| girdi.stable_dt).min(0.1);
+						ui.scroll_with_delta_animation(egui::vec2(0.0, -hiz * sure), egui::style::ScrollAnimation::none());
+						ui.ctx().request_repaint();
+					}
+				}
 				if std::mem::take(&mut self.ek.gridi_kaydir) {
 					if let Some(sira) = self.secili.and_then(|i| self.ek.gorunur.binary_search(&i).ok()) {
 						let yer = egui::Rect::from_min_size(
@@ -263,6 +307,11 @@ impl GridApp {
 				}
 			});
 		});
+		if let Some((i, tuslar)) = baslayan {
+			ui.ctx().memory_mut(|bellek| if let Some(odak) = bellek.focused() { bellek.surrender_focus(odak); });
+			self.surukle_basla(i, tuslar);
+		}
+		if let Some(i) = varilan { self.surukle_uzat(i); }
 		if let Some((i, tuslar)) = tiklanan {
 			ui.ctx().memory_mut(|bellek| if let Some(odak) = bellek.focused() { bellek.surrender_focus(odak); });
 			self.satir_tikla(i, tuslar);
@@ -279,6 +328,36 @@ impl GridApp {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn surukleyerek_secim() {
+		// Çekirdek süreçte bir kez başlar; yanındaki testler de bu yolu bekler.
+		std::env::set_var("VELNOSUB_CONFIG_JSON", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/libresrc/default_config.json"));
+		let mut app = GridApp::new(None, None);
+		app.ek.gorunur = (0..10).collect();
+		app.rows = (0..10).map(|_| Row {
+			id: 0, bas: String::new(), son: String::new(), text: String::new(), stil: String::new(),
+			oyuncu: String::new(), etki: String::new(), yorum: false, katman: 0, kenarlar: [0; 3],
+		}).collect();
+		let secim = |app: &GridApp| app.marked_rows.iter().copied().collect::<Vec<_>>();
+		app.surukle_basla(3, egui::Modifiers::NONE);
+		app.surukle_uzat(6);
+		assert_eq!((secim(&app), app.secili), (vec![3, 4, 5, 6], Some(6)));
+		// Çapanın öbür yanına geçince eski taraf bırakılır.
+		app.surukle_uzat(2);
+		assert_eq!(secim(&app), [2, 3]);
+		app.surukle_uzat(3);
+		assert_eq!((app.multi_select, app.secili), (false, Some(3)));
+		// Ctrl eski seçime ekler.
+		app.surukle_basla(7, egui::Modifiers::COMMAND);
+		app.surukle_uzat(8);
+		assert_eq!(secim(&app), [3, 7, 8]);
+		// Shift eski çapadan uzatır.
+		app.satir_tikla(1, egui::Modifiers::NONE);
+		app.surukle_basla(3, egui::Modifiers::SHIFT);
+		app.surukle_uzat(4);
+		assert_eq!(secim(&app), [1, 2, 3, 4]);
+	}
 
 	/// Shift, tıklamayla aynı karede bırakılsa da aralık seçimi yapılmalı.
 	#[test]

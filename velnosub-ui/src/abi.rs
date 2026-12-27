@@ -57,9 +57,11 @@ mod gorsel;
 mod izgara;
 pub(crate) mod komutlar;
 mod pencereler;
+mod perspektif;
 
 use gorsel::{TasiUc, VektorKip};
 use pencereler::{metin_duzenle, EkDurum, Gorunum};
+use perspektif::PerspectiveEdit;
 
 extern "C" {
 	fn velnosub_abi_init(config_json_path: *const c_char) -> c_int;
@@ -762,34 +764,6 @@ enum Arac {
 	Perspektif,
 }
 
-struct PerspectiveEdit {
-	quad: [(f64, f64); 4],
-	size: (f64, f64),
-	anchor: (f64, f64),
-	text: String,
-	drag: Option<usize>,
-}
-
-fn perspective_text(text: &str, transform: crate::perspective::Transform) -> String {
-	let mut result = text.to_owned();
-	let pos = transform.position;
-	let org = transform.origin;
-	for (name, value) in [
-		("pos", format!("({:.3},{:.3})", pos.0, pos.1)),
-		("org", format!("({:.3},{:.3})", org.0, org.1)),
-		("fscx", format!("{:.4}", transform.scale.0 * 100.0)),
-		("fscy", format!("{:.4}", transform.scale.1 * 100.0)),
-		("frx", format!("{:.4}", transform.rotation[0])),
-		("fry", format!("{:.4}", transform.rotation[1])),
-		("frz", format!("{:.4}", transform.rotation[2])),
-		("fax", format!("{:.6}", transform.shear)),
-		("fay", "0".into()),
-	] {
-		result = ass_tags::etiket_yaz(&result, name, &value);
-	}
-	result
-}
-
 struct Surukleme {
 	bas_pointer: egui::Pos2,
 	pivot: egui::Pos2,
@@ -900,7 +874,8 @@ impl Typeset {
 		self.xy_surukle = None;
 		self.serbest.clear();
 		self.tasi_uc = None;
-		if let Some(edit) = &mut self.perspective { edit.drag = None; }
+		// Yarım kalan sürükleme satırdan yeniden okunur.
+		if self.perspective.as_ref().is_some_and(|edit| edit.drag.is_some()) { self.perspective = None; }
 		self.hata = None;
 		self.oniz_sifirla();
 	}
@@ -4232,6 +4207,8 @@ impl GridApp {
 		self.source_rows = self.rows.iter().map(|row| (row.id, row.text.clone())).collect();
 		self.secili = None;
 		self.ek.son_aktif = None;
+		self.ek.duzlemler.clear();
+		self.ek.grid_surukle = None;
 		self.clear_grid_selection();
 		self.misspelling = None;
 		self.translation = None;
@@ -4956,6 +4933,9 @@ impl GridApp {
 						ters_degis = true;
 					}
 				}
+				if arac == Some(Arac::Perspektif) {
+					if let Some(hata) = perspektif::kip_cubugu(su) { self.note = hata; }
+				}
 				if arac == Some(Arac::Vektor) {
 					if let Some(t) = self.typeset.as_mut() {
 						let adi = gorsel::VEKTOR_KIPLERI.iter().find(|kip| kip.0 == t.vektor_kip).map_or("", |kip| kip.1);
@@ -5141,6 +5121,7 @@ impl GridApp {
 		let hiza_stil = self.satir_hiza(sec);
 		let (stil_fscx, stil_fscy) = self.satir_olcek(sec);
 		let n = gen * yuk * 4;
+		let satir_id = self.rows.get(sec).map_or(-1, |satir| satir.id);
 		let commit = {
 			let Some(t) = self.typeset.as_mut() else {
 				return;
@@ -5308,10 +5289,13 @@ impl GridApp {
 							rotation: [sayi("frx").unwrap_or(0.0), sayi("fry").unwrap_or(0.0), sayi("frz").or_else(|| sayi("fr")).unwrap_or(0.0)],
 							shear: sayi("fax").unwrap_or(0.0),
 						};
-						Some((crate::perspective::project(&donusum, size, anchor, 312.5)?, size, anchor))
+						Some((crate::perspective::project(&donusum, size, anchor, perspektif::EKRAN_Z)?, size, anchor, olcek, donusum.origin))
 					});
 					match kurulan {
-						Some((quad, size, anchor)) => t.perspective = Some(PerspectiveEdit { quad, size, anchor, text: metin.clone(), drag: None }),
+						Some((quad, size, anchor, olcek, org)) => t.perspective = Some(PerspectiveEdit {
+							sekil: crate::perspective::Sekil::yeni(quad, self.ek.duzlemler.get(&satir_id).copied()),
+							org, size, anchor, olcek, text: metin.clone(), drag: None,
+						}),
 						None => t.hata = Some("Satırın perspektifi okunamadı".into()),
 					}
 				} else {
@@ -5323,20 +5307,19 @@ impl GridApp {
 					let scale = |tag, fallback| ass_tags::etiket_al(&metin, tag)
 						.and_then(|value| sayilar_al(&value).first().copied())
 						.filter(|&value| value > 0.0).unwrap_or(fallback);
+					let olcek = (scale("fscx", stil_fscx) / 100.0, scale("fscy", stil_fscy) / 100.0);
 					t.perspective = Some(PerspectiveEdit {
-						quad,
-						size: (width * 100.0 / scale("fscx", stil_fscx),
-							height * 100.0 / scale("fscy", stil_fscy)),
+						sekil: crate::perspective::Sekil::yeni(quad, self.ek.duzlemler.get(&satir_id).copied()),
+						org: org_ass.unwrap_or(anchor),
+						olcek,
+						size: (width / olcek.0, height / olcek.1),
 						anchor: ((anchor.0 - quad[0].0) / width, (anchor.1 - quad[0].1) / height),
 						text: metin.clone(),
 						drag: None,
 					});
 				}
 			}
-			let perspective_points = |quad: [(f64, f64); 4]| quad.map(|(x, y)| {
-				let (x, y) = crate::visual_geom::ass_to_ekran(x, y, &e);
-				egui::pos2(x, y)
-			});
+			if let Some(edit) = &mut t.perspective { edit.duzlemi_sigdir(); }
 			if t.arac == Arac::Clip && !t.clip_hazir {
 				t.clip_hazir = true;
 				match clip_dik_oku(&metin) {
@@ -5538,12 +5521,7 @@ impl GridApp {
 							}
 						}
 						Arac::Perspektif => {
-							if let Some(edit) = &mut t.perspective {
-								edit.drag = perspective_points(edit.quad).iter()
-									.enumerate().filter(|(_, point)| point.distance(p) <= 24.0)
-									.min_by(|(_, a), (_, b)| a.distance(p).total_cmp(&b.distance(p)))
-									.map(|(index, _)| index);
-							}
+							if let Some(edit) = &mut t.perspective { edit.basla(p, &e); }
 						}
 						Arac::XY => {
 							if bb.expand(8.0).contains(p) {
@@ -5686,14 +5664,8 @@ impl GridApp {
 						}
 						Arac::Perspektif => {
 							if let Some(edit) = &mut t.perspective {
-								if let Some(index) = edit.drag {
-									let mut quad = edit.quad;
-									quad[index] = crate::visual_geom::ekran_to_ass(p.x, p.y, &e);
-									if let Some(transform) = crate::perspective::solve_quad(quad, edit.size, edit.anchor, 312.5) {
-										edit.quad = quad;
-										t.gecici = Some(perspective_text(&metin, transform));
-									}
-								}
+								let hedef = crate::visual_geom::ekran_to_ass(p.x, p.y, &e);
+								if let Some(yeni) = edit.surukle(hedef, ui.input(|i| i.modifiers), &metin) { t.gecici = yeni; }
 							}
 						}
 						Arac::XY => {
@@ -5784,6 +5756,7 @@ impl GridApp {
 				}
 				if let Some(edit) = &mut t.perspective {
 					if edit.drag.take().is_some() {
+						if let Some(duzlem) = edit.duzlem() { self.ek.duzlemler.insert(satir_id, duzlem); }
 						if let Some(text) = t.gecici.take() {
 							edit.text = text.clone();
 							out = Some(text);
@@ -5794,6 +5767,13 @@ impl GridApp {
 					if let Some(y) = t.gecici.clone() {
 						out = Some(y);
 					}
+				}
+			}
+			if let (Arac::Perspektif, true, Some(edit), Some(p)) = (t.arac, resp.double_clicked(), &mut t.perspective, p) {
+				if let Some(text) = edit.cift_tik(crate::visual_geom::ekran_to_ass(p.x, p.y, &e), &metin) {
+					if let Some(duzlem) = edit.duzlem() { self.ek.duzlemler.insert(satir_id, duzlem); }
+					edit.text = text.clone();
+					out = Some(text);
 				}
 			}
 			if t.arac == Arac::Vektor && t.vektor_kip != VektorKip::Surukle && resp.clicked() {
@@ -6139,15 +6119,7 @@ impl GridApp {
 					}
 				}
 				Arac::Perspektif => {
-					if let Some(edit) = &t.perspective {
-						let corners = perspective_points(edit.quad);
-						let color = egui::Color32::from_rgb(110, 190, 255);
-						for index in 0..4 {
-							ciz.line_segment([corners[index], corners[(index + 1) % 4]],
-								egui::Stroke::new(1.5, color));
-							ciz.circle_filled(corners[index], 6.0, color);
-						}
-					}
+					if let Some(edit) = &t.perspective { edit.ciz(&ciz, &e); }
 				}
 				Arac::XY => {
 					let kose: Vec<egui::Pos2> = [

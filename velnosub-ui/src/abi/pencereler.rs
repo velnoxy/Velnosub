@@ -126,6 +126,10 @@ pub(super) struct EkDurum {
 	pub gorunum: Gorunum,
 	pub coklu_kip: bool,
 	pub capa: Option<usize>,
+	/// Listede sürükleyerek seçim: basılan satır, son varılan satır, Ctrl ile mi.
+	pub grid_surukle: Option<(usize, usize, bool)>,
+	/// Perspektif aracında satırların (kimlikle) dış düzlemi.
+	pub duzlemler: std::collections::HashMap<c_int, [(f64, f64); 4]>,
 	pub gridi_kaydir: bool,
 	pub katlar: Vec<Kat>,
 	pub gorunur: Vec<usize>,
