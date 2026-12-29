@@ -227,6 +227,9 @@ pub extern "C" fn Java_com_velnoxy_velnosubui_DocumentActivity_textEdit(
 #[cfg(target_os = "android")]
 pub(crate) fn klavyeye_bildir(ctx: &eframe::egui::Context) {
 	static SON: std::sync::Mutex<Option<abi::klavye::Durum>> = std::sync::Mutex::new(None);
+	if abi::klavye::klavye_istensin(ctx) {
+		if let Some(app) = DOCUMENT_ACTIVITY.lock().unwrap_or_else(|e| e.into_inner()).as_ref() { app.show_soft_input(true); }
+	}
 	let Some(durum) = KLAVYE.lock().unwrap_or_else(|e| e.into_inner()).durum(ctx) else { return };
 	let mut son = SON.lock().unwrap_or_else(|e| e.into_inner());
 	if son.as_ref() == Some(&durum) { return; }

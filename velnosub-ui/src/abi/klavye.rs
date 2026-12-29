@@ -106,6 +106,15 @@ impl Kuyruk {
 	}
 }
 
+/// Klavye geri tuşuyla kapatılınca kutu odakta kalır; egui klavyeyi yeniden
+/// istemez. Odaktaki metin kutusuna her dokunuşta `true`.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn klavye_istensin(ctx: &egui::Context) -> bool {
+	// `ime` yalnız odakta yazılabilir bir metin kutusu varken doludur.
+	if ctx.output(|cikti| cikti.ime.is_none()) { return false; }
+	ctx.memory(|bellek| bellek.focused()).and_then(|id| ctx.read_response(id)).is_some_and(|yanit| yanit.clicked())
+}
+
 /// Metni olay dışında da değişebilen kutu (etiket düğmesi, `\N`) kesin metnini bildirir.
 pub(super) fn metin_bildir(ctx: &egui::Context, id: Id, metin: &str) {
 	let kare = ctx.cumulative_pass_nr();
@@ -193,6 +202,37 @@ mod testler {
 		assert_eq!(ctx.memory(|bellek| bellek.focused()), Some(kimlik));
 		let secim = TextEdit::load_state(&ctx, kimlik).unwrap().cursor.char_range().unwrap().as_sorted_char_range();
 		assert_eq!((secim.start.0, secim.end.0), (4, 8));
+	}
+
+	#[test]
+	fn odaktaki_kutuya_her_dokunus_klavyeyi_ister() {
+		let (ctx, mut metin, mut saat) = (egui::Context::default(), String::from("deneme"), 0.0);
+		let mut kare = |olaylar: Vec<egui::Event>| {
+			saat += 0.1;
+			let girdi = egui::RawInput { time: Some(saat), events: olaylar,
+				screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 300.0))), ..Default::default() };
+			let (mut yer, mut istek) = (egui::Pos2::ZERO, false);
+			ctx.run_ui(girdi, |ui| {
+				yer = ui.text_edit_singleline(&mut metin).rect.center();
+				istek = klavye_istensin(ui.ctx());
+			}).textures_delta.clear();
+			(yer, istek)
+		};
+		let dugme = |pos, pressed| egui::Event::PointerButton {
+			pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+		kare(vec![]);
+		let (yer, _) = kare(vec![]);
+		// İlk dokunuş odağı verir; klavyeyi o sırada eframe açar.
+		kare(vec![egui::Event::PointerMoved(yer), dugme(yer, true)]);
+		kare(vec![dugme(yer, false)]);
+		for _ in 0..3 {
+			kare(vec![egui::Event::PointerMoved(yer), dugme(yer, true)]);
+			assert!(kare(vec![dugme(yer, false)]).1);
+			assert!(!kare(vec![]).1, "dokunuş yokken klavye istenmez");
+		}
+		let disari = egui::pos2(390.0, 290.0);
+		kare(vec![egui::Event::PointerMoved(disari), dugme(disari, true)]);
+		assert!(!kare(vec![dugme(disari, false)]).1);
 	}
 
 	#[test]

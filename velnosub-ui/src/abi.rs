@@ -3899,12 +3899,14 @@ impl GridApp {
 		let mut acik = self.stil_win;
 		let mut sec = self.stil_sec;
 		let h = self.handle;
+		let ekran = ui.ctx().content_rect();
+		let (dar, boy) = (ekran.width() < 660.0, (ekran.height() - 220.0).max(160.0));
 		pencereler::pencere(ui.ctx(), "Stil Yöneticisi", &mut acik)
-			.default_width(640.0)
+			.default_width(640.0_f32.min(ekran.width() - 24.0))
 			.resizable(true)
 			.show(ui.ctx(), |su| {
 				self.style_catalog_controls(su, sec);
-				su.horizontal(|sat| {
+				let sutunlar = |sat: &mut egui::Ui| {
 					sat.vertical(|v| {
 						v.set_min_width(170.0);
 						v.label(
@@ -3929,7 +3931,7 @@ impl GridApp {
 							});
 						v.add_space(4.0);
 						self.stil_sira_dugmeleri(v, &mut sec);
-						v.horizontal(|b| {
+						v.horizontal_wrapped(|b| {
 							if b.button(format!("{} yeni", ikon::ADD)).clicked() {
 								if let Some(hh) = h {
 									let ad = format!(
@@ -4016,7 +4018,7 @@ impl GridApp {
 							return;
 						};
 						let mut ad = s0.name.clone();
-						v.horizontal(|r| {
+						v.horizontal_wrapped(|r| {
 							r.label(format!("{} ad", ikon::TEXT));
 							if r.add(
 								TextEdit::singleline(&mut ad)
@@ -4030,7 +4032,7 @@ impl GridApp {
 							}
 						});
 						let mut font = s0.font.clone();
-						v.horizontal(|r| {
+						v.horizontal_wrapped(|r| {
 							r.label("font");
 							if r.add(
 								TextEdit::singleline(&mut font)
@@ -4044,7 +4046,7 @@ impl GridApp {
 							}
 						});
 						let mut boy = s0.size;
-						v.horizontal(|r| {
+						v.horizontal_wrapped(|r| {
 							r.label("boyut");
 							if r.add(
 								egui::DragValue::new(&mut boy)
@@ -4061,7 +4063,7 @@ impl GridApp {
 								);
 							}
 						});
-						v.horizontal(|r| {
+						v.horizontal_wrapped(|r| {
 							r.label("renkler:");
 							for (etiket, hucre, kaynak) in [
 								("ana", 3usize, &s0.primary),
@@ -4092,7 +4094,7 @@ impl GridApp {
 						let mut ki = *bay.get(1).unwrap_or(&false);
 						let mut ku = *bay.get(2).unwrap_or(&false);
 						let mut ks = *bay.get(3).unwrap_or(&false);
-						v.horizontal(|r| {
+						v.horizontal_wrapped(|r| {
 							r.label("biçim:");
 							let degisti = r
 								.checkbox(
@@ -4126,7 +4128,7 @@ impl GridApp {
 								self.stil_alan_yaz(sec, 7, f);
 							}
 						});
-						v.horizontal(|r| {
+						v.horizontal_wrapped(|r| {
 							r.label("hizalama");
 							let mut hz = s0.alignment;
 							egui::ComboBox::from_id_salt("stil_hiza")
@@ -4156,7 +4158,7 @@ impl GridApp {
 						let mut ml = *mar.first().unwrap_or(&0);
 						let mut mr = *mar.get(1).unwrap_or(&0);
 						let mut mv = *mar.get(2).unwrap_or(&0);
-						v.horizontal(|r| {
+						v.horizontal_wrapped(|r| {
 							r.label("kenar L/R/D");
 							let d = r
 								.add(
@@ -4191,7 +4193,7 @@ impl GridApp {
 						let mut oy = *ol.get(1).unwrap_or(&100.0);
 						let mut hr = *ol.get(2).unwrap_or(&0.0);
 						let mut ac = *ol.get(3).unwrap_or(&0.0);
-						v.horizontal(|r| {
+						v.horizontal_wrapped(|r| {
 							r.label("ölçek/boşluk/açı");
 							let d = r
 								.add(
@@ -4236,7 +4238,7 @@ impl GridApp {
 						let mut kst = ke.first().copied().unwrap_or(1.0).max(1.0);
 						let mut kg = *ke.get(1).unwrap_or(&2.0);
 						let mut gg = *ke.get(2).unwrap_or(&2.0);
-						v.horizontal(|r| {
+						v.horizontal_wrapped(|r| {
 							r.label("kenarlık");
 							let d = r
 								.add(
@@ -4266,7 +4268,7 @@ impl GridApp {
 								);
 							}
 						});
-						v.horizontal(|r| {
+						v.horizontal_wrapped(|r| {
 							r.label("kodlama");
 							let mut kod = s0.encoding;
 							if r.add(
@@ -4283,7 +4285,13 @@ impl GridApp {
 							}
 						});
 					});
-				});
+				};
+				// Telefonda iki sütun yan yana sığmaz.
+				if dar {
+					egui::ScrollArea::vertical().max_height(boy).show(su, |s| s.vertical(sutunlar));
+				} else {
+					su.horizontal(sutunlar);
+				}
 			});
 		self.stil_win = acik;
 		if self.stiller.is_empty() {
@@ -10048,6 +10056,86 @@ mod tests {
 		std::thread::sleep(std::time::Duration::from_millis(130));
 		app.oniz_hazirla(&ctx, h, 64, 36, false);
 		assert_ne!(app.oniz.nesil, ilk);
+	}
+
+	/// Mobil düzenin her sekmesini telefon boyutunda çizip egui kimlik çakışmalarını
+	/// ve ekrandan taşan yazıları toplar. `VELNOSUB_TARA=1 cargo test mobil_tarama -- --ignored --nocapture`
+	#[test]
+	#[ignore = "elle tarama"]
+	fn mobil_tarama() {
+		let _sira = belge_sirasi();
+		let root = test_koku();
+		let source = root.join("tools/cross/apk-ui/seed/karaskel-dene.ass");
+		let mut app = GridApp::new(Some(source.to_str().unwrap().into()), None);
+		app.duzen = Duzen::Mobil;
+		let ctx = egui::Context::default();
+		for (genislik, yukseklik) in [(514.0, 1100.0), (514.0, 520.0), (360.0, 700.0)] {
+			for (ad, sekme) in [("duzenle", Sekme::Altyazi), ("zamanla", Sekme::Zamanlama), ("dizgi", Sekme::Dizgi), ("ayarlar", Sekme::Ayarlar)] {
+				app.aktif = sekme;
+				app.secili = Some(0);
+				let ekran = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(genislik, yukseklik));
+				let mut bulgular = std::collections::BTreeSet::new();
+				for _ in 0..4 {
+					let mut cikti = ctx.run_ui(egui::RawInput { screen_rect: Some(ekran), ..Default::default() }, |ui| app.mobil_cerceve(ui));
+					cikti.textures_delta.clear();
+					bulgular.clear();
+					fn gez(sekil: &egui::Shape, kirp: egui::Rect, ekran: egui::Rect, bulgular: &mut std::collections::BTreeSet<String>) {
+						match sekil {
+							egui::Shape::Vec(liste) => for alt in liste { gez(alt, kirp, ekran, bulgular) },
+							egui::Shape::Text(yazi) => {
+								let metin = yazi.galley.text();
+								let alan = yazi.galley.rect.translate(yazi.pos.to_vec2());
+								if metin.contains("use of") || metin.contains("ID") && metin.contains("First") { bulgular.insert(format!("ÇAKIŞMA {metin} {alan:?}")); }
+								if alan.right() > ekran.right() + 1.0 && kirp.right() >= ekran.right() - 1.0 && alan.intersects(kirp) {
+									bulgular.insert(format!("TAŞMA {:?} sağ={:.0}", metin.chars().take(30).collect::<String>(), alan.right()));
+								}
+							}
+							_ => (),
+						}
+					}
+					for k in &cikti.shapes { gez(&k.shape, k.clip_rect, ekran, &mut bulgular); }
+				}
+				for b in bulgular { eprintln!("{genislik}x{yukseklik} {ad}: {b}"); }
+			}
+		}
+		// Pencere açan komutlar (işletim sistemi dosya seçicisi açanlar dışarıda).
+		for kimlik in ["subtitle/open/autosave", "tool/export", "subtitle/properties", "subtitle/attachment", "tool/font_collector",
+			"subtitle/find", "edit/font", "edit/color/primary", "tool/line/select", "tool/style/manager", "tool/style/assistant",
+			"tool/translation_assistant", "tool/assdraw", "subtitle/spellcheck", "tool/resampleres", "tool/time/postprocess",
+			"audio/karaoke", "tool/time/kanji", "video/open/dummy", "am/manager", "app/options", "app/hotkeys", "app/log", "app/about"] {
+			for (genislik, yukseklik) in [(514.0, 1100.0), (360.0, 700.0)] {
+				let ctx = egui::Context::default();
+				let mut app = GridApp::new(Some(source.to_str().unwrap().into()), None);
+				app.duzen = Duzen::Mobil;
+				app.secili = Some(0);
+				let ekran = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(genislik, yukseklik));
+				let komut = komutlar::KOMUTLAR.iter().find(|k| k.kimlik == kimlik).unwrap();
+				let mut bulgular = std::collections::BTreeSet::new();
+				for kare in 0..5 {
+					let mut cikti = ctx.run_ui(egui::RawInput { screen_rect: Some(ekran), ..Default::default() }, |ui| {
+						if kare == 1 { let c = ui.ctx().clone(); app.komut_calistir(komut, &c); }
+						app.mobil_cerceve(ui);
+					});
+					cikti.textures_delta.clear();
+					if kare == 4 {
+						for alan in ctx.memory(|m| m.layer_ids().filter(|k| matches!(k.order, egui::Order::Middle | egui::Order::Foreground) && m.areas().is_visible(k)).filter_map(|k| m.area_rect(k.id)).collect::<Vec<_>>()) {
+							if alan.right() > genislik + 1.0 || alan.bottom() > yukseklik + 1.0 || alan.left() < -1.0 || alan.top() < -1.0 {
+								bulgular.insert(format!("PENCERE ekran dışında {alan:?}"));
+							}
+						}
+						fn say(s: &egui::Shape, n: &mut std::collections::BTreeSet<String>) {
+							match s {
+								egui::Shape::Vec(l) => for a in l { say(a, n) },
+								egui::Shape::Text(t) if t.galley.text().contains("use of") => { n.insert(format!("ÇAKIŞMA {}", t.galley.text())); }
+								_ => (),
+							}
+						}
+						for k in &cikti.shapes { say(&k.shape, &mut bulgular); }
+					}
+				}
+				for b in bulgular { eprintln!("{genislik}x{yukseklik} {kimlik}: {b}"); } let n = ctx.memory(|m| m.layer_ids().filter(|k| k.order != egui::Order::Background && m.areas().is_visible(k)).count()); if n == 0 { eprintln!("PENCERE açılmadı {kimlik} {}", app.note); }
+			}
+		}
 	}
 
 	#[test]
