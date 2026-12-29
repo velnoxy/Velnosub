@@ -30,6 +30,8 @@ features = ["x11"]
 # trait'i için winit de koşullu bağlanır.
 [target.'cfg(target_os = "android")'.dependencies]
 android-activity = "0.6"
+# Klavyeye metin ve imleç bildirmek için; android-activity ile aynı sürüm.
+jni = "0.22"
 winit = { version = "0.30.13", features = ["android-native-activity"] }
 
 # Discord Rich Presence: yalnız masaüstü (Android'de Discord IPC yok).

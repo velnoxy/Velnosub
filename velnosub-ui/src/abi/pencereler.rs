@@ -1896,6 +1896,23 @@ pub(super) fn metin_duzenle(
 			}
 		}
 	}
+	// Dokunmatikte basılı tutmak sözcüğü seçer. Parmak kalkana kadar seçim
+	// korunur; yoksa en küçük kayma onu imlecin altına kadar kısaltır.
+	let tutulan = metin_kimligi(satir).with("basili-secim");
+	if cikis.response.long_touched() {
+		if let Some(yer) = cikis.response.interact_pointer_pos() {
+			let imlec = cikis.galley.cursor_from_pos(yer - cikis.galley_pos);
+			let secim = super::klavye::sozcuk(metin, imlec.index.0);
+			ui.data_mut(|veri| veri.insert_temp(tutulan, secim));
+			// egui odaksız kutuyu yalnız kısa dokunuşta odaklar.
+			cikis.response.request_focus();
+		}
+	}
+	if let Some((bas, son)) = ui.data(|veri| veri.get_temp::<(usize, usize)>(tutulan)) {
+		cikis.state.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(bas), egui::text::CCursor::new(son))));
+		cikis.state.clone().store(ui.ctx(), metin_kimligi(satir));
+		if !ui.input(|girdi| girdi.pointer.any_down()) { ui.data_mut(|veri| veri.remove::<(usize, usize)>(tutulan)); }
+	}
 	if metin.contains('\n') {
 		// ASS satır sonu iki karakterdir; imleç eklenen karakter kadar ilerler.
 		if let Some(imlec) = cikis.cursor_range.map(|aralik| aralik.primary.index.0) {
@@ -1907,6 +1924,7 @@ pub(super) fn metin_duzenle(
 		let satir_sonu = if ayarlar::acik("Subtitle/Edit Box/Soft Line Break") { "\\n" } else { "\\N" };
 		*metin = metin.replace("\r\n", "\n").replace('\n', satir_sonu);
 	}
+	if cikis.response.has_focus() { super::klavye::metin_bildir(ui.ctx(), metin_kimligi(satir), metin); }
 	cikis
 }
 

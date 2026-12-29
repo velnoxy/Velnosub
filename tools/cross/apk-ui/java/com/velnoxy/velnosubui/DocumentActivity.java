@@ -30,10 +30,17 @@ public final class DocumentActivity extends NativeActivity {
     private static native void requestClose();
     private static native void insetsChanged(int left, int top, int right, int bottom);
     private static native void textInput(int codePoint);
+    private static native void textEdit(int start, int end, int selectionStart, int selectionEnd, int sequence);
 
     // NativeActivity only receives key events, and characters missing from the virtual key map
     // (ş, ı, ğ, ö, ü, emoji) are dropped. This view gives the keyboard a real text connection.
     private static final class TextTarget extends android.view.View {
+        // Copy of the focused text field. Without the text and cursor position the keyboard
+        // cannot slide the cursor, delete whole words or correct what was typed.
+        final android.text.Editable text = android.text.Editable.Factory.getInstance().newEditable("");
+        int field;
+        int sequence;
+
         TextTarget(android.content.Context context) {
             super(context);
             setFocusable(true);
@@ -52,10 +59,46 @@ public final class DocumentActivity extends NativeActivity {
 
         @Override public android.view.inputmethod.InputConnection onCreateInputConnection(
                 android.view.inputmethod.EditorInfo info) {
-            info.inputType = android.text.InputType.TYPE_NULL;
+            info.inputType = android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                    | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+            info.initialSelStart = Math.max(0, android.text.Selection.getSelectionStart(text));
+            info.initialSelEnd = Math.max(0, android.text.Selection.getSelectionEnd(text));
             info.imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_FULLSCREEN
                     | android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI;
             return new TextConnection(this);
+        }
+
+        private android.view.inputmethod.InputMethodManager keyboard() {
+            return getContext().getSystemService(android.view.inputmethod.InputMethodManager.class);
+        }
+
+        void reportSelection() {
+            keyboard().updateSelection(this, android.text.Selection.getSelectionStart(text),
+                    android.text.Selection.getSelectionEnd(text),
+                    android.view.inputmethod.BaseInputConnection.getComposingSpanStart(text),
+                    android.view.inputmethod.BaseInputConnection.getComposingSpanEnd(text));
+        }
+
+        // State of the Rust side; older than an edit still on its way there means outdated.
+        void update(String value, int start, int end, int newField, int applied) {
+            if (applied != sequence)
+                return;
+            boolean restart = newField != field;
+            field = newField;
+            if (!value.contentEquals(text)) {
+                android.view.inputmethod.BaseInputConnection.removeComposingSpans(text);
+                text.replace(0, text.length(), value);
+                restart = true;
+            }
+            int from = value.offsetByCodePoints(0, start), to = value.offsetByCodePoints(0, end);
+            boolean moved = from != android.text.Selection.getSelectionStart(text)
+                    || to != android.text.Selection.getSelectionEnd(text);
+            if (moved)
+                android.text.Selection.setSelection(text, from, to);
+            if (restart)
+                keyboard().restartInput(this);
+            else if (moved)
+                reportSelection();
         }
     }
     private static native void appearanceChanged(int dark, int lightAccent, int darkAccent, int lightSurface, int darkSurface);
@@ -94,6 +137,7 @@ public final class DocumentActivity extends NativeActivity {
         TextTarget target = new TextTarget(this);
         addContentView(target, new android.view.ViewGroup.LayoutParams(1, 1));
         target.requestFocus();
+        textTarget = target;
         getWindow().getDecorView().setOnApplyWindowInsetsListener((view, insets) -> {
             if (Build.VERSION.SDK_INT >= 30) {
                 android.graphics.Insets area = insets.getInsets(android.view.WindowInsets.Type.systemBars()
@@ -145,26 +189,103 @@ public final class DocumentActivity extends NativeActivity {
 
     // Named on purpose: d8 crashes on anonymous classes compiled by recent JDKs.
     private static final class TextConnection extends android.view.inputmethod.BaseInputConnection {
-        TextConnection(android.view.View view) {
-            super(view, false);
+        private final TextTarget target;
+
+        TextConnection(TextTarget view) {
+            super(view, true);
+            target = view;
         }
 
-        private CharSequence composing = "";
-
-        @Override public boolean commitText(CharSequence text, int position) {
-            composing = "";
-            text.codePoints().forEach(DocumentActivity::textInput);
-            return true;
+        @Override public android.text.Editable getEditable() {
+            return target.text;
         }
 
-        @Override public boolean setComposingText(CharSequence text, int position) {
-            composing = text;
-            return true;
+        // Runs the keyboard's edit on the copy, then sends the difference to the Rust side.
+        private boolean edit(java.util.function.BooleanSupplier change) {
+            android.text.Editable text = target.text;
+            String before = text.toString();
+            int oldStart = android.text.Selection.getSelectionStart(text), oldEnd = android.text.Selection.getSelectionEnd(text);
+            boolean result = change.getAsBoolean();
+            String after = text.toString();
+            if (target.field == 0) {
+                // Unknown field: only finished text can be typed at its cursor.
+                if (after.isEmpty() || getComposingSpanStart(text) >= 0)
+                    return result;
+                after.codePoints().forEach(DocumentActivity::textInput);
+                textEdit(-1, -1, 0, 0, ++target.sequence);
+                text.clear();
+                return result;
+            }
+            int start = android.text.Selection.getSelectionStart(text), end = android.text.Selection.getSelectionEnd(text);
+            if (before.equals(after) && start == oldStart && end == oldEnd)
+                return result;
+            int head = 0, tail = 0, shorter = Math.min(before.length(), after.length());
+            while (head < shorter && before.charAt(head) == after.charAt(head))
+                head++;
+            if (head > 0 && Character.isHighSurrogate(before.charAt(head - 1)))
+                head--;
+            while (tail < shorter - head
+                    && before.charAt(before.length() - 1 - tail) == after.charAt(after.length() - 1 - tail))
+                tail++;
+            if (tail > 0 && Character.isLowSurrogate(before.charAt(before.length() - tail)))
+                tail--;
+            after.substring(head, after.length() - tail).codePoints().forEach(DocumentActivity::textInput);
+            textEdit(before.codePointCount(0, head), before.codePointCount(0, before.length() - tail),
+                    after.codePointCount(0, Math.max(0, Math.min(start, end))),
+                    after.codePointCount(0, Math.max(0, Math.max(start, end))), ++target.sequence);
+            target.reportSelection();
+            return result;
+        }
+
+        @Override public boolean commitText(CharSequence value, int position) {
+            return edit(() -> super.commitText(value, position));
+        }
+
+        @Override public boolean setComposingText(CharSequence value, int position) {
+            return edit(() -> super.setComposingText(value, position));
         }
 
         @Override public boolean finishComposingText() {
-            return composing.length() == 0 || commitText(composing, 1);
+            return edit(super::finishComposingText);
         }
+
+        @Override public boolean setSelection(int start, int end) {
+            return edit(() -> super.setSelection(start, end));
+        }
+
+        @Override public boolean deleteSurroundingText(int before, int after) {
+            return edit(() -> super.deleteSurroundingText(before, after));
+        }
+
+        @Override public boolean deleteSurroundingTextInCodePoints(int before, int after) {
+            return edit(() -> super.deleteSurroundingTextInCodePoints(before, after));
+        }
+
+        // Kept in order with the edits above; other keys take the normal path.
+        @Override public boolean sendKeyEvent(android.view.KeyEvent event) {
+            if (target.field == 0 || event.getKeyCode() != android.view.KeyEvent.KEYCODE_DEL)
+                return super.sendKeyEvent(event);
+            if (event.getAction() != android.view.KeyEvent.ACTION_DOWN)
+                return true;
+            int start = android.text.Selection.getSelectionStart(target.text);
+            int end = android.text.Selection.getSelectionEnd(target.text);
+            if (start == end)
+                return deleteSurroundingTextInCodePoints(1, 0);
+            return edit(() -> {
+                target.text.delete(Math.min(start, end), Math.max(start, end));
+                return true;
+            });
+        }
+    }
+
+    private TextTarget textTarget;
+
+    // Called from the Rust side when the focused text field or its cursor changes.
+    public void textState(String value, int start, int end, int field, int applied) {
+        runOnUiThread(() -> {
+            if (textTarget != null)
+                textTarget.update(value, start, end, field, applied);
+        });
     }
 
     private String exportPath;

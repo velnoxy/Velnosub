@@ -528,7 +528,7 @@ impl GridApp {
 		if ctx.memory(|bellek| bellek.top_modal_layer().is_some()) { return; }
 		let odak = ctx.memory(|bellek| bellek.focused());
 		// Düzenleme kutusunda Enter: sonraki satıra geç (Aegisub `SubtitleEditBox`).
-		if odak.is_some() && odak == self.secili.map(metin_kimligi)
+		if self.ek.masaustu && odak.is_some() && odak == self.secili.map(metin_kimligi)
 			&& ui.input_mut(|girdi| {
 				// `consume_key` fazladan Shift'i yok sayar; Shift+Enter satır sonudur.
 				let yalin = girdi.events.iter().any(|olay| matches!(olay,

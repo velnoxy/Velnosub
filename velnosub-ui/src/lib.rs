@@ -192,20 +192,56 @@ pub extern "C" fn Java_com_velnoxy_velnosubui_DocumentActivity_insetsChanged(
 	abi::belge_arayuzunu_uyandir();
 }
 
-/// Klavyenin yazdığı, tuş olayıyla gelmeyen metin.
+/// Klavyenin tuş olayıyla gelmeyen düzenlemeleri.
 #[cfg(target_os = "android")]
-pub(crate) static KLAVYE_METNI: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+pub(crate) static KLAVYE: std::sync::LazyLock<std::sync::Mutex<abi::klavye::Kuyruk>> = std::sync::LazyLock::new(Default::default);
 
-/// `DocumentActivity.textInput`: klavyeden gelen tek bir Unicode karakter.
+/// `DocumentActivity.textInput`: sıradaki düzenlemenin tek bir Unicode karakteri.
 #[cfg(target_os = "android")]
 #[no_mangle]
 pub extern "C" fn Java_com_velnoxy_velnosubui_DocumentActivity_textInput(
 	_env: *mut std::ffi::c_void, _sinif: *mut std::ffi::c_void, kod: i32,
 ) {
 	if let Some(harf) = u32::try_from(kod).ok().and_then(char::from_u32) {
-		KLAVYE_METNI.lock().unwrap_or_else(|e| e.into_inner()).push(harf);
-		abi::belge_arayuzunu_uyandir();
+		KLAVYE.lock().unwrap_or_else(|e| e.into_inner()).yazi.push(harf);
 	}
+}
+
+/// `DocumentActivity.textEdit`: biriken metni `bas..son` yerine koyar; `bas < 0`: imlecin yerine.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "C" fn Java_com_velnoxy_velnosubui_DocumentActivity_textEdit(
+	_env: *mut std::ffi::c_void, _sinif: *mut std::ffi::c_void, bas: i32, son: i32, secim_bas: i32, secim_son: i32, sira: i32,
+) {
+	let konum = |deger: i32| deger.max(0) as usize;
+	let mut kuyruk = KLAVYE.lock().unwrap_or_else(|e| e.into_inner());
+	let metin = std::mem::take(&mut kuyruk.yazi);
+	kuyruk.isler.push_back(abi::klavye::Is {
+		parca: (bas >= 0).then(|| (konum(bas), konum(son))), metin, secim: (konum(secim_bas), konum(secim_son)), sira,
+	});
+	drop(kuyruk);
+	abi::belge_arayuzunu_uyandir();
+}
+
+/// Odaktaki alanın metni ya da imleci değiştiyse klavyeye bildirir (`DocumentActivity.textState`).
+#[cfg(target_os = "android")]
+pub(crate) fn klavyeye_bildir(ctx: &eframe::egui::Context) {
+	static SON: std::sync::Mutex<Option<abi::klavye::Durum>> = std::sync::Mutex::new(None);
+	let Some(durum) = KLAVYE.lock().unwrap_or_else(|e| e.into_inner()).durum(ctx) else { return };
+	let mut son = SON.lock().unwrap_or_else(|e| e.into_inner());
+	if son.as_ref() == Some(&durum) { return; }
+	let app = DOCUMENT_ACTIVITY.lock().unwrap_or_else(|e| e.into_inner());
+	let Some(app) = app.as_ref() else { return };
+	let sonuc = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) }.attach_current_thread(|env| -> jni::errors::Result<()> {
+		let etkinlik = unsafe { jni::objects::JObject::from_raw(env, app.activity_as_ptr().cast()) };
+		let metin = env.new_string(&durum.metin)?;
+		env.call_method(&etkinlik, jni::jni_str!("textState"), jni::jni_sig!("(Ljava/lang/String;IIII)V"), &[
+			jni::JValue::Object(&metin), jni::JValue::Int(durum.secim.0 as i32), jni::JValue::Int(durum.secim.1 as i32),
+			jni::JValue::Int(durum.alan), jni::JValue::Int(durum.sira),
+		])?;
+		Ok(())
+	});
+	if sonuc.is_ok() { *son = Some(durum); }
 }
 
 #[cfg(target_os = "android")]

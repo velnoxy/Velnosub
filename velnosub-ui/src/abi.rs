@@ -108,6 +108,7 @@ mod gorsel;
 mod izgara;
 mod kapsayici;
 pub(crate) mod komutlar;
+pub(crate) mod klavye;
 mod pencereler;
 mod cozucu;
 mod paneller;
@@ -8799,11 +8800,14 @@ impl GridApp {
 		ui.vertical(|ev| {
 			let touch_editor = mobil.then(|| {
 				ev.label(RichText::new("Altyazı metni").strong().color(ev.visuals().text_color()));
-				TextEdit::multiline(&mut metin)
-					.id_salt(("mobile-subtitle-text", i))
-					.desired_width(ev.available_width())
-					.desired_rows(2)
-					.show(ev)
+				let genislik = ev.available_width();
+				// Dokunmatik klavyede Enter satır sonudur; masaüstündeki gibi sonraki satıra geçmez.
+				ev.scope(|ev| {
+					let renk = ev.visuals().widgets.inactive.text_color();
+					ev.visuals_mut().override_text_color = Some(renk);
+					metin_duzenle(ev, &mut metin, i, self.dictionary.as_ref(), |kutu| kutu.desired_width(genislik).desired_rows(2)
+						.return_key(egui::KeyboardShortcut::new(egui::Modifiers::NONE, egui::Key::Enter)))
+				}).inner
 			});
 			ev.horizontal_wrapped(|h| {
 				// Yorum onaykutusu — aegisub edit kutusu başlığı; mobilde
@@ -9471,8 +9475,8 @@ impl eframe::App for GridApp {
 	#[cfg(target_os = "android")]
 	fn raw_input_hook(&mut self, ctx: &egui::Context, girdi: &mut egui::RawInput) {
 		let [sol, ust, sag, alt] = crate::KENARLAR.lock().unwrap_or_else(|e| e.into_inner()).map(|px| px as f32 / ctx.pixels_per_point());
-		let metin = std::mem::take(&mut *crate::KLAVYE_METNI.lock().unwrap_or_else(|e| e.into_inner()));
-		pencereler::klavye_olaylari(&metin, &mut girdi.events);
+		let yeni_kare = crate::KLAVYE.lock().unwrap_or_else(|e| e.into_inner()).uygula(ctx, &mut girdi.events);
+		if yeni_kare { ctx.request_repaint(); }
 		girdi.safe_area_insets = Some(egui::SafeAreaInsets(egui::epaint::MarginF32 { left: sol, right: sag, top: ust, bottom: alt }));
 	}
 
@@ -9529,6 +9533,7 @@ impl eframe::App for GridApp {
 				let mut context = DOCUMENT_UI.lock().unwrap_or_else(|e| e.into_inner());
 				if context.is_none() {
 					*context = Some(ui.ctx().clone());
+					ui.ctx().on_end_pass("klavye", std::sync::Arc::new(|ui| crate::klavyeye_bildir(ui.ctx())));
 					unsafe { velnosub_abi_document_set_wake(Some(wake_document_ui)) };
 				}
 			}
