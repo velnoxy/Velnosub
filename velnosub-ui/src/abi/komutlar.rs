@@ -230,12 +230,13 @@ pub(crate) const KOMUTLAR: &[Komut] = &[
 	k("video/aspect/custom", "Özel…", "Video|En-boy oranı", V, &[], |a, _| a.oran_ac()),
 	k("video/pan_reset", "Videoyu ortala", "Video", V, &[], |a, _| a.ek.video_ortala = true),
 	k("video/show_overscan", "Güvenli alan maskesi", "Video", Her, &[], |a, _| a.ayar_cevir("Video/Overscan Mask", "Güvenli alan maskesi")),
-	k("video/tool/cross", "Artı imleç (çift tık konumlar)", "Video|Görsel araçlar", V, &[], |a, _| a.arti_sec()),
-	k("video/tool/drag", "Taşı", "Video|Görsel araçlar", V, &[], |a, _| a.gorsel_arac(Arac::Tasi)),
+	k("video/tool/cross", "Artı imleç (çift tık konumlar)", "Video|Görsel araçlar", V, &[(YOK, Key::A)], |a, _| a.arti_sec()),
+	k("video/tool/drag", "Taşı", "Video|Görsel araçlar", V, &[(YOK, Key::S)], |a, _| a.gorsel_arac(Arac::Tasi)),
+	k("video/pos_move", "\\pos ↔ \\move", "Video|Görsel araçlar", V, &[], |a, _| a.secilide_move_cevir()),
 	k("video/tool/scale", "Ölçekle", "Video|Görsel araçlar", V, &[(YOK, Key::G)], |a, _| a.gorsel_arac(Arac::Olcek)),
-	k("video/tool/rotate/z", "Z ekseninde döndür", "Video|Görsel araçlar", V, &[], |a, _| a.gorsel_arac(Arac::ZDondur)),
-	k("video/tool/rotate/xy", "XY ekseninde döndür", "Video|Görsel araçlar", V, &[], |a, _| a.gorsel_arac(Arac::XY)),
-	k("video/tool/perspective", "Perspektif", "Video|Görsel araçlar", V, &[], |a, _| a.gorsel_arac(Arac::Perspektif)),
+	k("video/tool/rotate/z", "Z ekseninde döndür", "Video|Görsel araçlar", V, &[(YOK, Key::D)], |a, _| a.gorsel_arac(Arac::ZDondur)),
+	k("video/tool/rotate/xy", "XY ekseninde döndür", "Video|Görsel araçlar", V, &[(YOK, Key::F)], |a, _| a.gorsel_arac(Arac::XY)),
+	k("video/tool/perspective", "Perspektif", "Video|Görsel araçlar", V, &[(YOK, Key::K)], |a, _| a.gorsel_arac(Arac::Perspektif)),
 	k("video/tool/perspective/plane", "Dış düzlem", "Video|Perspektif kipi", V, &[], |a, _| a.perspektif_kipi(PerspektifKip::Dis)),
 	k("video/tool/perspective/lock_outer", "Dışı kilitle", "Video|Perspektif kipi", V, &[], |a, _| a.perspektif_kipi(PerspektifKip::Kilit)),
 	k("video/tool/perspective/grid", "3B ızgara", "Video|Perspektif kipi", V, &[], |a, _| a.perspektif_kipi(PerspektifKip::Izgara)),
@@ -321,7 +322,7 @@ pub(crate) const KOMUTLAR: &[Komut] = &[
 	k("app/minimize", "Pencereyi küçült", "Görünüm", Her, &[], |_, c| c.send_viewport_cmd(egui::ViewportCommand::Minimized(true))),
 	k("app/options", "Tercihler…", "Görünüm", Her, &[(AL, Key::O)], |a, _| a.tercihleri_ac()),
 	// Yardım
-	k("help/contents", "Aegisub kılavuzu (İngilizce)", "Yardım", Her, &[(YOK, Key::F1)], |_, c| {
+	k("help/contents", "Aegisub kılavuzu (İngilizce)", "Yardım", Her, &[], |_, c| {
 		c.open_url(egui::OpenUrl::new_tab("https://aegisub.org/docs/latest/"));
 	}),
 	k("help/website", "Velnosub'ın GitHub sayfası", "Yardım", Her, &[], |_, c| {
@@ -331,6 +332,18 @@ pub(crate) const KOMUTLAR: &[Komut] = &[
 		c.open_url(egui::OpenUrl::new_tab("https://github.com/velnoxy/velnosub/issues"));
 	}),
 	k("help/update", "Güncellemeleri denetle", "Yardım", Her, &[], |a, c| a.guncelleme_denetle(c)),
+	k("plugin/hydra", "HYDRA…", "Otomasyon|Eklentiler", S, &[(YOK, Key::F1)], |a, _| a.eklenti_ac("HYDRA")),
+	k("plugin/gradient", "Geçişler (Gradient)…", "Otomasyon|Eklentiler", S, &[], |a, _| a.eklenti_ac("Geçişler")),
+	k("plugin/fadeworks", "FadeWorks…", "Otomasyon|Eklentiler", S, &[], |a, _| a.eklenti_ac("FadeWorks")),
+	k("plugin/necroscopy", "NecrosCopy…", "Otomasyon|Eklentiler", S, &[(YOK, Key::F7)], |a, _| a.eklenti_ac("NecrosCopy")),
+	k("plugin/relocator", "Relocator…", "Otomasyon|Eklentiler", S, &[], |a, _| a.eklenti_ac("Relocator")),
+	k("plugin/motion_tags", "Hareket ve biçim (Relocator)…", "Otomasyon|Eklentiler", S, &[], |a, _| a.eklenti_ac("Hareket")),
+	k("plugin/shapery", "Shapery…", "Otomasyon|Eklentiler", S, &[], |a, _| a.eklenti_ac("Shapery")),
+	k("plugin/significance", "Significance…", "Otomasyon|Eklentiler", S, &[], |a, _| a.eklenti_ac("Significance")),
+	k("plugin/cleanup", "Temizlik (ScriptCleanup)…", "Otomasyon|Eklentiler", S, &[], |a, _| a.eklenti_ac("Temizlik")),
+	k("plugin/motion", "Aegisub-Motion…", "Otomasyon|Eklentiler", S, &[], |a, _| a.eklenti_ac("Motion")),
+	k("plugin/autoclip", "AutoClip…", "Otomasyon|Eklentiler", S, &[], |a, _| a.eklenti_ac("AutoClip")),
+	k("plugin/repeat", "Son eklenti aracını yinele", "Otomasyon|Eklentiler", S, &[], |a, _| a.eklenti_tekrarla()),
 	k("script/border", "Kenarlık ekleyici…", "Otomasyon|Betikler", S, &[],
 		|a, _| a.ek.betik = Some(BetikPenceresi::Kenarlik(8))),
 	k("script/shake", "Satırları salla…", "Otomasyon|Betikler", S, &[],
@@ -416,15 +429,35 @@ fn obekler(satirlar: &[usize]) -> Vec<(usize, usize)> {
 	cikti
 }
 
+fn kare_tam(zamanlar: &[i32], fps: f64, kare: i64) -> i64 {
+	let sure = if fps > 0.0 { 1000.0 / fps } else { 40.0 };
+	let son = zamanlar.len() as i64 - 1;
+	i64::from(zamanlar[kare.clamp(0, son) as usize]) + ((kare - kare.clamp(0, son)) as f64 * sure).round() as i64
+}
+
+pub(super) struct KareCizelgesi { zamanlar: Vec<i32>, fps: f64 }
+
+impl KareCizelgesi {
+	pub(super) fn adet(&self) -> i64 { self.zamanlar.len() as i64 }
+	/// Bu zamanda başlayan satırın ilk karesi; bitiş zamanında son karenin bir sonrası.
+	pub(super) fn kare(&self, ms: i64) -> i64 {
+		let son = self.adet() - 1;
+		// Videodan uzun satırlar da kare kare bölünebilsin.
+		if ms > kare_tam(&self.zamanlar, self.fps, son) { return (son + 1..).find(|&k| kare_tam(&self.zamanlar, self.fps, k) >= ms).unwrap_or(son); }
+		self.zamanlar.partition_point(|&bas| i64::from(bas) < ms) as i64
+	}
+	pub(super) fn ms(&self, kare: i64) -> i64 {
+		let (onceki, bu) = (kare_tam(&self.zamanlar, self.fps, kare - 1), kare_tam(&self.zamanlar, self.fps, kare));
+		(onceki + (bu - onceki + 1) / 2).max(0)
+	}
+}
+
 impl VideoSection {
 	/// Karenin başlangıç zamanı; video sınırlarının dışında kare süresiyle uzatılır.
-	fn kare_tam(&self, kare: i32) -> i64 {
-		let sure = if self.fps > 0.0 { 1000.0 / self.fps } else { 40.0 };
-		let son = self.kareler - 1;
-		if kare < 0 { return i64::from(self.kare_zamani(0)) + (f64::from(kare) * sure).round() as i64; }
-		if kare > son { return i64::from(self.kare_zamani(son)) + (f64::from(kare - son) * sure).round() as i64; }
-		i64::from(self.kare_zamani(kare))
-	}
+	fn kare_tam(&self, kare: i32) -> i64 { kare_tam(self.timeline(), self.fps, i64::from(kare)) }
+
+	/// Video kapansa da geçerli kalan kare ↔ zaman çizelgesi.
+	pub(super) fn kare_cizelgesi(&self) -> KareCizelgesi { KareCizelgesi { zamanlar: self.timeline()[..self.kareler as usize].to_vec(), fps: self.fps } }
 
 	/// Satırın bu karede başlaması için zaman: önceki kareyle arasının ortası.
 	/// Santisaniyeye yuvarlansa bile doğru karede kalır (Aegisub `vfr::START`).
@@ -565,6 +598,8 @@ impl GridApp {
 			let basildi = |tus| ui.input_mut(|girdi| girdi.modifiers.is_none() && girdi.consume_key(Modifiers::NONE, tus));
 			if basildi(Key::Enter) { self.ses_isle(None, false); return; }
 			if basildi(Key::Space) { self.ses_cal(Cal::Secim); return; }
+			if basildi(Key::ArrowLeft) { self.satira_git(-1, false); return; }
+			if basildi(Key::ArrowRight) { self.satira_git(1, false); return; }
 		}
 		let sesli = self.audio.is_some();
 		let videoda = self.video.is_some() && self.ek.video_fare.is_some();

@@ -10,6 +10,7 @@ pub mod ass_tags;
 pub mod audio_timing;
 pub mod layout;
 mod hotkeys;
+mod betik;
 mod islemler;
 mod timing_processor;
 pub mod visual_geom;
@@ -18,6 +19,7 @@ mod yol;
 mod video_metadata;
 mod spelling;
 mod presence;
+mod esanlam;
 mod medusa;
 mod guncelleme;
 #[cfg(windows)]

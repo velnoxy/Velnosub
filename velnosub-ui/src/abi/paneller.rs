@@ -261,6 +261,27 @@ impl GridApp {
 					ui.separator();
 				}
 			}
+			self.esanlami_dene();
+			if let Some(sozluk) = self.ek.esanlam.as_ref() {
+				let aralik = crate::spelling::words(metin).find(|a| a.start <= imlec && imlec <= a.end);
+				let anlamlar = aralik.as_ref().map(|a| sozluk.bul(&metin[a.clone()])).unwrap_or_default();
+				let mut secilen = None;
+				ui.add_enabled_ui(!anlamlar.is_empty(), |ui| ui.menu_button("Eşanlamlılar", |ui| {
+					ScrollArea::vertical().max_height(320.0).show(ui, |ui| for (tur, sozcukler) in &anlamlar {
+						ui.label(RichText::new(*tur).weak());
+						for sozcuk in sozcukler { if ui.button(*sozcuk).clicked() { secilen = Some((*sozcuk).to_owned()); ui.close(); } }
+					});
+				}));
+				if let (Some(aralik), Some(sozcuk)) = (aralik, secilen) {
+					// "(ilişkili terim)" gibi açıklamalar metne girmez.
+					metin.replace_range(aralik, sozcuk.split(" (").next().unwrap_or(&sozcuk));
+					is = MetinIsi::Degisti;
+				}
+			} else if ui.button("Eşanlamlılar sözlüğü aç…").clicked() {
+				self.tarayici_ac(SecimTur::EsAnlam);
+				ui.close();
+			}
+			ui.separator();
 			for (ad, komut) in [("Kes", egui::ViewportCommand::RequestCut), ("Kopyala", egui::ViewportCommand::RequestCopy)] {
 				if ui.add_enabled(!secim.is_empty(), egui::Button::new(ad)).clicked() {
 					ui.ctx().memory_mut(|bellek| bellek.request_focus(metin_kimligi(satir)));

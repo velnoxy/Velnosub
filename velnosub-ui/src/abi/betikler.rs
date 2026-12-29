@@ -106,9 +106,9 @@ pub(super) fn klipten_fax(metin: &str, stil_aci: f64, olcek: (f64, f64)) -> Resu
 
 /// `\an` hizasında çizim kutusunun konum noktasına göre kayması.
 fn hiza_kaymasi(noktalar: &[Nokta], hiza: i32) -> Nokta {
-	let buyuk = |f: fn(&Nokta) -> f64| noktalar.iter().map(f).fold(0.0, f64::max);
+	let boy = |f: fn(&Nokta) -> f64| noktalar.iter().map(f).fold(None, |k: Option<(f64, f64)>, v| Some(k.map_or((v, v), |k| (k.0.min(v), k.1.max(v))))).map_or(0.0, |k| k.1 - k.0);
 	let sira = (hiza.clamp(1, 9) - 1) as u32;
-	(buyuk(|n| n.0) * f64::from(sira % 3) / 2.0, buyuk(|n| n.1) * f64::from(2 - sira / 3) / 2.0)
+	(boy(|n| n.0) * f64::from(sira % 3) / 2.0, boy(|n| n.1) * f64::from(2 - sira / 3) / 2.0)
 }
 
 /// Shapery "Clip to shape": klip aynı yerde duran bir çizim satırı olur.
@@ -119,7 +119,8 @@ pub(super) fn klipten_sekil(metin: &str, konum: Nokta) -> Result<String, String>
 	} else {
 		"{}".into()
 	};
-	for ad in ["clip", "iclip", "fn", "fs", "fax", "fay", "frx", "fry"] { blok = etiket_sil(&blok, ad); }
+	blok = crate::betik::sil(&blok, &["clip", "iclip", "fn", "fs", "fax", "fay", "frx", "fry"]);
+	if !blok.starts_with('{') { blok = "{}".into(); }
 	for (ad, deger) in [("pos", format!("({},{})", sayi(konum.0), sayi(konum.1))), ("an", "7".into()),
 		("fscx", "100".into()), ("fscy", "100".into()), ("frz", "0".into()), ("p", "1".into())] {
 		blok = etiket_yaz(&blok, ad, &deger);

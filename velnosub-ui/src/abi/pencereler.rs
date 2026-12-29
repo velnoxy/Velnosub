@@ -86,7 +86,32 @@ fn alan_yaz(satir: &mut Satir, alan: usize, deger: String) {
 pub(super) struct AraAyar { alan: usize, duzenli: bool, harf_duyarli: bool, yorum_atla: bool, etiket_atla: bool, yalniz_secili: bool }
 
 #[derive(Default)]
-pub(super) struct KaydirAyar { kareyle: bool, kare: i32, uc: usize, sonrasi: bool }
+pub(super) struct KaydirAyar { kareyle: bool, kare: i32, uc: usize, sonrasi: bool, gecmis: Option<Vec<Kaydirma>> }
+
+/// Zaman kaydırma geçmişinin bir satırı; miktar geri kaydırmada eksidir.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Kaydirma { kareyle: bool, miktar: i64, tum: bool, sonrasi: bool, uc: usize }
+
+const UCLAR: [&str; 3] = ["Başlangıç ve bitiş", "Yalnız başlangıç", "Yalnız bitiş"];
+
+impl Kaydirma {
+	fn yaz(self) -> String {
+		format!("{} {} {} {} {}", u8::from(self.kareyle), self.miktar, u8::from(self.tum), u8::from(self.sonrasi), self.uc)
+	}
+
+	fn oku(satir: &str) -> Option<Self> {
+		let s: Vec<i64> = satir.split(' ').map(|s| s.parse().ok()).collect::<Option<_>>()?;
+		let [kareyle, miktar, tum, sonrasi, uc] = s[..] else { return None };
+		Some(Self { kareyle: kareyle == 1, miktar, tum: tum == 1, sonrasi: sonrasi == 1, uc: usize::try_from(uc).ok().filter(|&uc| uc < 3)? })
+	}
+
+	fn ad(self) -> String {
+		format!("{:+} {} · {} · {}", self.miktar, if self.kareyle { "kare" } else { "ms" },
+			if self.tum { "tüm satırlar" } else if self.sonrasi { "seçimden sona" } else { "seçili satırlar" }, UCLAR[self.uc].to_lowercase())
+	}
+}
+
+fn kaydirma_dosyasi() -> Option<PathBuf> { ayarlar::kullanici_klasoru().map(|klasor| klasor.join("kaydirma-gecmisi.txt")) }
 
 pub(super) struct SecAyar {
 	pub acik: bool, metin: String, kip: usize, alan: usize, tersi: bool, harf_duyarli: bool,
@@ -140,6 +165,7 @@ pub(super) struct EkDurum {
 	pub gunluk_acik: bool,
 	pub hakkinda_acik: bool,
 	pub(super) betik: Option<super::betikler::BetikPenceresi>,
+	pub(super) eklenti: super::eklentiler::Eklentiler,
 	/// Güncelleme denetiminin gösterilen sonucu ve süren isteği.
 	pub guncelleme: Option<String>,
 	pub guncelleme_bekleyen: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
@@ -153,6 +179,8 @@ pub(super) struct EkDurum {
 	pub ses_sessiz: bool,
 	ara: AraAyar,
 	kaydir: KaydirAyar,
+	pub esanlam: Option<crate::esanlam::Sozluk>,
+	esanlam_denendi: bool,
 	disa_aktar: Option<DisaAktar>,
 	bos_video: Option<BosVideo>,
 	renk: Option<RenkSec>,
@@ -635,6 +663,25 @@ impl GridApp {
 		}
 	}
 
+	fn esanlam_yukle(&mut self, yol: &Path) -> bool {
+		let sonuc = std::fs::read(yol).map_err(|hata| hata.to_string()).and_then(|ham| crate::esanlam::Sozluk::oku(&ham));
+		match sonuc {
+			Ok(sozluk) => { self.ek.esanlam = Some(sozluk); self.note = "Eşanlamlılar sözlüğü yüklendi".into(); true }
+			Err(hata) => { self.note = format!("Eşanlamlılar sözlüğü açılamadı: {hata}"); false }
+		}
+	}
+
+	/// Son seçilen ya da sözlük klasöründeki `th_<dil>.dat` dosyasını bir kez dener.
+	pub(super) fn esanlami_dene(&mut self) {
+		if self.ek.esanlam.is_some() || std::mem::replace(&mut self.ek.esanlam_denendi, true) { return; }
+		let secilen = ayarlar::kullanici_klasoru().and_then(|k| std::fs::read_to_string(k.join("esanlam.txt")).ok()).map(PathBuf::from);
+		let hazir = self.yol_coz(&ayarlar::metin("Path/Dictionary")).map(|k| k.join(format!("th_{}.dat", ayarlar::metin("Tool/Thesaurus/Language"))));
+		if let Some(yol) = [secilen, hazir].into_iter().flatten().find(|yol| yol.is_file()) {
+			let not = std::mem::take(&mut self.note);
+			if self.esanlam_yukle(&yol) { self.note = not; }
+		}
+	}
+
 	/// Dosya seçicinin sonucu; bütün platformlar bu yolu kullanır.
 	pub(super) fn secilen_dosya(&mut self, tur: SecimTur, yol: &str) {
 		match tur {
@@ -657,6 +704,9 @@ impl GridApp {
 				}
 			}
 			SecimTur::CizimArka => self.cizim_arka_sec(yol),
+			SecimTur::EsAnlam => if self.esanlam_yukle(Path::new(yol)) {
+				if let Some(kayit) = ayarlar::kullanici_klasoru() { let _ = std::fs::write(kayit.join("esanlam.txt"), yol); }
+			},
 			SecimTur::Ek => {
 				self.apply_document_edit("Dosya eklendi", |h| {
 					let yol = c_metin(yol)?;
@@ -785,6 +835,7 @@ impl GridApp {
 		self.bos_video_penceresi(ctx);
 		self.git_penceresi(ctx);
 		self.betik_penceresi(ctx);
+		self.eklenti_penceresi(ctx);
 		self.oran_penceresi(ctx);
 		self.renk_penceresi(ctx);
 		self.font_penceresi(ctx);
@@ -894,11 +945,33 @@ impl GridApp {
 			ui.radio_value(&mut self.shift_tum, false, "Seçili satırlar");
 			ui.add_enabled(!self.shift_tum, egui::Checkbox::new(&mut ayar.sonrasi, "Seçimden sonraki satırları da"));
 			ui.separator();
-			secim_kutusu(ui, "kaydir-uc", &mut ayar.uc, &["Başlangıç ve bitiş", "Yalnız başlangıç", "Yalnız bitiş"]);
+			secim_kutusu(ui, "kaydir-uc", &mut ayar.uc, &UCLAR);
 			ui.horizontal(|ui| {
 				if ui.button("Geri kaydır").clicked() { self.zamanlari_kaydir(-1); }
 				if ui.button("İleri kaydır").clicked() { self.zamanlari_kaydir(1); }
 			});
+			let ayar = &mut self.ek.kaydir;
+			let gecmis = ayar.gecmis.get_or_insert_with(|| kaydirma_dosyasi().and_then(|yol| std::fs::read_to_string(yol).ok())
+				.unwrap_or_default().lines().filter_map(Kaydirma::oku).collect());
+			if !gecmis.is_empty() {
+				ui.separator();
+				let mut sil = false;
+				let mut sec = None;
+				ui.horizontal(|ui| { ui.label("Geçmiş"); sil = ui.small_button("Temizle").clicked(); });
+				ScrollArea::vertical().id_salt("kaydirma-gecmisi").max_height(110.0).show(ui, |ui| for &eski in gecmis.iter() {
+					if ui.selectable_label(false, eski.ad()).on_hover_text("Bu değerleri geri yükle").clicked() { sec = Some(eski); }
+				});
+				if sil {
+					gecmis.clear();
+					if let Some(yol) = kaydirma_dosyasi() { let _ = std::fs::remove_file(yol); }
+				}
+				if let Some(eski) = sec {
+					(ayar.kareyle, ayar.uc, ayar.sonrasi) = (eski.kareyle, eski.uc, eski.sonrasi);
+					self.shift_tum = eski.tum;
+					let miktar = eski.miktar.unsigned_abs().min(86_400_000);
+					if eski.kareyle { ayar.kare = miktar as i32; } else { self.shift_ms = miktar as _; }
+				}
+			}
 			ui.label(RichText::new(&self.note).weak());
 		});
 		self.shift_win = acik;
@@ -919,10 +992,22 @@ impl GridApp {
 				None => (satir.bas + ms, satir.son + ms),
 			})
 		}).collect();
-		self.satirlari_duzenle(satirlar, "Zamanlar kaydırıldı", |i, satir| {
+		let tamam = self.satirlari_duzenle(satirlar, "Zamanlar kaydırıldı", |i, satir| {
 			if uc != 2 { satir.bas = zamanlar[&i].0; }
 			if uc != 1 { satir.son = zamanlar[&i].1; }
 		});
+		let kareyle = self.ek.kaydir.kareyle;
+		let miktar = if kareyle { i64::from(kare) } else { ms };
+		if !tamam || miktar == 0 { return; }
+		let yeni = Kaydirma { kareyle, miktar, tum: self.shift_tum, sonrasi: self.ek.kaydir.sonrasi, uc };
+		let gecmis = self.ek.kaydir.gecmis.get_or_insert_default();
+		gecmis.retain(|eski| *eski != yeni);
+		gecmis.insert(0, yeni);
+		gecmis.truncate(50);
+		if let Some(yol) = kaydirma_dosyasi() {
+			let metin: Vec<String> = gecmis.iter().map(|k| k.yaz()).collect();
+			if let Err(hata) = std::fs::write(yol, metin.join("\n")) { self.note = format!("Kaydırma geçmişi yazılamadı: {hata}"); }
+		}
 	}
 
 	fn satir_sec_penceresi(&mut self, ctx: &egui::Context) {

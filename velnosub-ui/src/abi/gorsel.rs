@@ -46,6 +46,32 @@ pub(super) fn nokta_oku(metin: &str, ad: &str) -> Option<(f64, f64)> {
 	match sayilar_al(&ass_tags::etiket_al(metin, ad)?)[..] { [x, y, ..] => Some((x, y)), _ => None }
 }
 
+/// Küçük bileşeni sıfırlar.
+pub(super) fn tek_eksen(d: egui::Vec2) -> egui::Vec2 {
+	if d.x.abs() >= d.y.abs() { egui::vec2(d.x, 0.0) } else { egui::vec2(0.0, d.y) }
+}
+
+pub(super) fn adima_otur(deger: f64, adim: f64) -> f64 { (deger / adim).round() * adim }
+
+/// Verilen eksenleri yazar; `otur` %25'lik adıma yuvarlar.
+pub(super) fn olcek_yaz(metin: &str, eksenler: [Option<f64>; 2], otur: bool) -> String {
+	let mut metin = metin.to_owned();
+	for (ad, deger) in ["fscx", "fscy"].into_iter().zip(eksenler) {
+		let Some(deger) = deger else { continue };
+		let deger = if otur { adima_otur(deger, 25.0).max(25.0) } else { deger.max(10.0) };
+		metin = ass_tags::etiket_yaz(&metin, ad, &format!("{deger:.1}"));
+	}
+	metin
+}
+
+/// `\\move` satırını başlangıç noktasında sabitler; diğerini yerinde duran `\\move` yapar.
+pub(super) fn move_cevir(metin: &str, yer: (f64, f64), sure: i64) -> String {
+	match move_oku(metin) {
+		Some((uc, _)) => ass_tags::etiket_yaz(&ass_tags::etiket_sil(metin, "move"), "pos", &cift(uc[0])),
+		None => move_yaz(&ass_tags::etiket_sil(metin, "pos"), [yer, yer], Some([0.0, sure as f64])),
+	}
+}
+
 /// Satırı `d` kadar taşır: `\move` iki ucuyla, diğerleri `\pos` ile.
 /// `yer`, konum etiketi olmayan satırın olağan yeridir.
 pub(super) fn konum_kaydir(metin: &str, d: (f64, f64), yer: (f64, f64), merkez: bool) -> String {
@@ -170,6 +196,18 @@ impl GridApp {
 		self.secilileri_duzenle("Konum değişti", |i, satir| satir.metin = konum_kaydir(&satir.metin, d, yerler[i], true));
 	}
 
+	/// Seçili satırlarda `\pos` ile `\move` arasında geçer; araç açık kalır.
+	pub(super) fn secilide_move_cevir(&mut self) {
+		let yerler: Vec<_> = (0..self.rows.len()).map(|i| self.satir_yeri(i)).collect();
+		if !self.secilileri_duzenle("\\pos ↔ \\move", |i, satir| satir.metin = move_cevir(&satir.metin, yerler[i], satir.son - satir.bas)) { return; }
+		if let (Some(i), Some(arac)) = (self.secili, self.typeset.as_ref().map(|t| t.arac)) {
+			let (sw, sh) = self.script_size().unwrap_or((384, 288));
+			let mut yeni = Typeset::yeni(i, self.rows[i].text.clone(), sw, sh);
+			yeni.arac = arac;
+			self.typeset = Some(yeni);
+		}
+	}
+
 	/// Görsel aracın sonucunu yazar; birden çok satır seçiliyse hepsine uygular.
 	pub(super) fn typeset_yay(&mut self, aktif: usize, yeni: String) {
 		let satirlar = self.selected_rows();
@@ -260,6 +298,16 @@ impl GridApp {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn yardimci_tuslar_ve_move_cevirme() {
+		assert_eq!(tek_eksen(egui::vec2(5.0, -9.0)), egui::vec2(0.0, -9.0));
+		assert_eq!(adima_otur(44.0, 30.0), 30.0);
+		assert_eq!(olcek_yaz("a", [Some(110.0), None], true), r"{\fscx100.0}a");
+		let hareketli = move_cevir(r"{\pos(10,20)}a", (10.0, 20.0), 1500);
+		assert_eq!(hareketli, r"{\move(10,20,10,20,0,1500)}a");
+		assert_eq!(move_cevir(&hareketli, (0.0, 0.0), 1), r"{\pos(10,20)}a");
+	}
 
 	#[test]
 	fn konum_pos_move_ve_merkezi_kaydirir() {

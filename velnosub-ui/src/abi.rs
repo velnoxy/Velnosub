@@ -115,6 +115,7 @@ mod paneller;
 mod ses;
 mod perspektif;
 mod betikler;
+mod eklentiler;
 
 use gorsel::{TasiUc, VektorKip};
 use pencereler::{metin_duzenle, EkDurum, Gorunum};
@@ -595,6 +596,7 @@ impl VideoSection {
 	/// ofseti ve adedi `ist`e yazılır (ses işi `self.video` bloğunun dışında yapılır).
 	fn oynatmayi_baslat(&mut self, ist: &mut VideoIstek, bas_ms: i64, uzun_ms: i64) {
 		self.oynat = true;
+		self.satir_kipi = None;
 		self.son_tik = Some(std::time::Instant::now());
 		self.birim = 0.0;
 		self.satir_bas = bas_ms;
@@ -609,6 +611,33 @@ impl VideoSection {
 		let hedef = self.zamandaki_kare(bas_ms);
 		self.frame = hedef;
 		ist.oynat_istek = true;
+	}
+
+	/// Aegisub `PlayLine`: nerede olursa olsun, oynarken bile satırın ilk karesinden başlar.
+	fn satiri_oynat(&mut self, ist: &mut VideoIstek) {
+		let (bas, son) = (ist.oyn_bas, ist.oyn_son);
+		self.oynatmayi_baslat(ist, bas, son - bas);
+		// Satırın göründüğü ilk kare; `bas` iki karenin arasına düşebilir.
+		self.frame = self.bas_karesi(bas).clamp(0, (self.kareler - 1).max(0));
+		self.satir_bas = i64::from(self.kare_zamani(self.frame));
+		self.satir_kipi = Some((bas, son, self.frame));
+	}
+
+	/// Oynat/duraklat tuşunun başlatması. Satır oynatılıp durduysa ve o zamandan
+	/// beri başka kareye ya da satıra gidilmediyse yine yalnız satırı oynatır.
+	fn kaldigi_yerden_oynat(&mut self, ist: &mut VideoIstek) {
+		match self.satir_kipi {
+			Some((bas, son, kare)) if kare == self.frame && (bas, son) == (ist.oyn_bas, ist.oyn_son) => {
+				let simdi = i64::from(self.kare_zamani(kare));
+				if kare <= self.bas_karesi(bas) || simdi >= son { return self.satiri_oynat(ist); }
+				self.oynatmayi_baslat(ist, simdi, son - simdi);
+				self.satir_kipi = Some((bas, son, kare));
+			}
+			_ => {
+				let (bas, uzun) = self.tam_oynatma_penceresi();
+				self.oynatmayi_baslat(ist, bas, uzun);
+			}
+		}
 	}
 
 	/// Video ölçeği ve en-boy oranı seçicileri. `etiketli` kapalıysa kısa
@@ -680,10 +709,7 @@ impl VideoSection {
 				let (bas, uzun) = self.tam_oynatma_penceresi();
 				self.oynatmayi_baslat(ist, bas, uzun);
 			}
-			if dugme(ui, ikon::SATIR_CAL, "Satırı oynat", !self.oynat, false) {
-				let (bas, son) = (ist.oyn_d0, ist.oyn_son);
-				self.oynatmayi_baslat(ist, bas, son - bas);
-			}
+			if dugme(ui, ikon::SATIR_CAL, "Satırı oynat", true, false) { self.satiri_oynat(ist); }
 			if dugme(ui, ikon::SAG, "Sonraki kare", self.frame + 1 < self.kareler, false) { hedef = Some(self.frame + 1); }
 			if dugme(ui, ikon::SONA, "Sonraki ana kare", sonraki.is_some(), false) { hedef = sonraki; }
 			if dugme(ui, ikon::BAGLI, "Seçilen satıra otomatik git", true, ayarlar::acik("Video/Subtitle Sync")) {
@@ -724,11 +750,17 @@ impl VideoSection {
 			let hedef_ms = self.satir_bas as f64 + self.birim as f64;
 			let hedef = self.zamandaki_kare(hedef_ms as i64);
 			self.frame = hedef;
+			if let Some(kip) = &mut self.satir_kipi { kip.2 = hedef; }
 			if self.satir_uzun > 0 && self.birim >= self.satir_uzun as f32 {
 				// satır sonu — aegisub kuralı: otomatik dur (ses kesilir)
 				self.oynat = false;
 				self.son_tik = None;
 				ist.dur_istek = true;
+				// Biten satır başına döner; yeniden oynatmaya hazırdır.
+				if let Some((bas, son, _)) = self.satir_kipi {
+					self.frame = self.bas_karesi(bas).clamp(0, (self.kareler - 1).max(0));
+					self.satir_kipi = Some((bas, son, self.frame));
+				}
 			} else {
 				// Bir sonraki kare başladığında uyan; sabit aralık kare atlatırdı.
 				let kalan = f64::from(self.kare_zamani(self.frame + 1)) - hedef_ms;
@@ -927,6 +959,8 @@ pub struct VideoSection {
 	// P7.1: oynat penceresi (ms) — satır başı + uzunluk; başlangıç karesi cb
 	satir_bas: i64,
 	satir_uzun: i64,
+	/// Yalnız satır oynatılıyor(du): satırın başı, sonu ve en son gösterilen kare.
+	satir_kipi: Option<(i64, i64, i32)>,
 	// P6.5: son kare-decode süresi — cihazhızı kanıtlanır (ms/kare)
 	coz_ms: u32,
 }
@@ -1731,6 +1765,8 @@ enum SecimTur {
 	Ek,
 	/// ASSDraw penceresinin arka plan resmi.
 	CizimArka,
+	/// MyThes eşanlamlılar sözlüğü.
+	EsAnlam,
 }
 
 #[derive(Clone)]
@@ -1758,6 +1794,7 @@ impl Tarayici {
 			SecimTur::Timecodes | SecimTur::Keyframes => &["txt", "v1", "v2"],
 			SecimTur::DictionaryRules => &["aff"],
 			SecimTur::DictionaryWords => &["dic"],
+			SecimTur::EsAnlam => &["dat"],
 			SecimTur::Altyazi => &["ass", "ssa", "srt", "txt", "sub", "mkv", "mka", "mks"],
 			SecimTur::StilBetigi => &["ass", "ssa"],
 			SecimTur::Ek => &["bmp", "gif", "ico", "jpg", "jpeg", "png", "svg", "wmf"],
@@ -2515,7 +2552,7 @@ struct VideoIstek {
 	oynat_d0ornek: i64,
 	oynat_adet: i64,
 	dur_istek: bool,
-	oyn_d0: i64,
+	oyn_bas: i64,
 	oyn_son: i64,
 	oyn_rate: i64,
 	oyn_toplam: i64,
@@ -3744,7 +3781,7 @@ impl GridApp {
 				SecimTur::Keyframes => 7,
 				SecimTur::DictionaryRules => 8,
 				SecimTur::DictionaryWords => 9,
-				SecimTur::StilBetigi | SecimTur::Ek | SecimTur::CizimArka => 0,
+				SecimTur::StilBetigi | SecimTur::Ek | SecimTur::CizimArka | SecimTur::EsAnlam => 0,
 			};
 			self.android_belge_sec(AndroidBelge::Ac(tur), kind, "", "");
 		}
@@ -3861,6 +3898,7 @@ impl GridApp {
 				});
 				p.add_space(3.0);
 				let tur_ad = match self.tarayici.tur {
+					SecimTur::EsAnlam => "eşanlamlılar sözlüğü",
 					SecimTur::Altyazi => "AÇ (altyazı)",
 					SecimTur::Video => "AÇ (video)",
 					SecimTur::Ses => "AÇ (ses)",
@@ -4965,6 +5003,7 @@ impl GridApp {
 			birim: 0.0,
 			satir_bas: 0,
 			satir_uzun: 0,
+			satir_kipi: None,
 			coz_ms: 0,
 		});
 		self.note = format!("video açıldı: {w}x{hgt}, {kareler} kare");
@@ -5154,6 +5193,7 @@ impl GridApp {
 		let arac = self.typeset.as_ref().map(|t| t.arac);
 		let sec = self.secili.unwrap();
 		let mut ters_degis = false;
+		let mut move_cevir = false;
 		// Masaüstünde araçlar videonun solunda; burada yalnız aracın seçenekleri durur.
 		if !mobil && !matches!(arac, Some(Arac::Clip | Arac::Vektor | Arac::Perspektif)) { return; }
 		ui.horizontal_wrapped(|su| {
@@ -5183,6 +5223,8 @@ impl GridApp {
 						}
 					}
 				}
+				if arac == Some(Arac::Tasi) && su.button("\\pos ↔ \\move")
+					.on_hover_text("Sabit konumu harekete, hareketi sabit konuma çevir").clicked() { move_cevir = true; }
 				if matches!(arac, Some(Arac::Clip | Arac::Vektor)) {
 					let ic = self
 						.typeset
@@ -5213,6 +5255,7 @@ impl GridApp {
 				}
 			}
 		});
+		if move_cevir { self.secilide_move_cevir(); }
 		if ters_degis {
 			self.typeset_iclip_degistir(sec);
 		}
@@ -5798,6 +5841,7 @@ impl GridApp {
 						t.oniz_ofs = egui::Vec2::ZERO;
 						t.oniz_olcek = 1.0;
 						t.oniz_aci = 0.0;
+						t.gecici = None;
 						t.surukleme = Some(Surukleme {
 							bas_pointer: p,
 							pivot,
@@ -5810,8 +5854,12 @@ impl GridApp {
 					}
 				}
 			}
+			let tuslar = ui.input(|girdi| girdi.modifiers);
+			// Taşırken Shift tek eksene kilitler (Aegisub).
+			let kilitli = |p: egui::Pos2, bas: egui::Pos2| if tuslar.shift { bas + gorsel::tek_eksen(p - bas) } else { p };
 			if resp.dragged() {
-				if let Some(p) = p {
+				if let Some(mut p) = p {
+					if let Some(s) = t.surukleme.as_ref().filter(|_| t.arac == Arac::Tasi) { p = kilitli(p, s.bas_pointer); }
 					if let Some(s) = t.surukleme.as_ref() {
 						match t.arac {
 							Arac::Tasi => {
@@ -5826,8 +5874,13 @@ impl GridApp {
 								let (bas, simdi) = (bas - pay, simdi - pay);
 								if bas.abs() > 4.0 {
 									let (ad, ilk) = if yatay { ("fscx", s.bas_fscx) } else { ("fscy", s.bas_fscy) };
-									let yeni = (ilk * f64::from((simdi / bas).clamp(0.05, 20.0))).max(10.0);
-									t.gecici = Some(ass_tags::etiket_yaz(&s.bas_metin, ad, &format!("{yeni:.1}")));
+									let oran = f64::from((simdi / bas).clamp(0.05, 20.0));
+									t.gecici = Some(if tuslar.alt {
+										gorsel::olcek_yaz(&s.bas_metin, [Some(s.bas_fscx * oran), Some(s.bas_fscy * oran)], tuslar.command)
+									} else {
+										let yeni = Some(ilk * oran);
+										gorsel::olcek_yaz(&s.bas_metin, if ad == "fscx" { [yeni, None] } else { [None, yeni] }, tuslar.command)
+									});
 								}
 							}
 							Arac::Olcek => {
@@ -5837,8 +5890,17 @@ impl GridApp {
 									let oran = (d / d0).clamp(0.05, 20.0);
 									let yeni =
 										(s.bas_fscx * oran as f64).max(10.0);
-									t.oniz_olcek =
-										(yeni / s.bas_fscx.max(1.0)) as f32;
+									if tuslar.shift || tuslar.command {
+										// Shift yalnız baskın ekseni, Ctrl %25 adımlarla ölçekler.
+										let yon = p - s.bas_pointer;
+										let yatay = yon.x.abs() >= yon.y.abs();
+										let eksen = |bu: bool, ilk: f64| (!tuslar.shift || bu).then_some(ilk * f64::from(oran));
+										t.oniz_olcek = 1.0;
+										t.gecici = Some(gorsel::olcek_yaz(&s.bas_metin, [eksen(yatay, s.bas_fscx), eksen(!yatay, s.bas_fscy)], tuslar.command));
+									} else {
+										t.gecici = None;
+										t.oniz_olcek = (yeni / s.bas_fscx.max(1.0)) as f32;
+									}
 								}
 							}
 							Arac::ZDondur => {
@@ -5852,7 +5914,9 @@ impl GridApp {
 								while d < -std::f32::consts::PI {
 									d += std::f32::consts::TAU;
 								}
-								t.oniz_aci = d;
+								t.oniz_aci = if tuslar.command {
+									(gorsel::adima_otur(s.bas_frz + f64::from(d.to_degrees()), 30.0) - s.bas_frz).to_radians() as f32
+								} else { d };
 							}
 							_ => {}
 						}
@@ -5930,10 +5994,10 @@ impl GridApp {
 						}
 						Arac::XY => {
 							if let Some((bas, fx, fy)) = t.xy_surukle {
-								let dx = (p.x - bas.x) as f64;
-								let dy = (p.y - bas.y) as f64;
-								t.fry = aci_derece(fy + dx * 0.5);
-								t.frx = aci_derece(fx - dy * 0.5);
+								let p = kilitli(p, bas);
+								let otur = |aci: f64| aci_derece(if tuslar.command { gorsel::adima_otur(aci, 30.0) } else { aci });
+								t.fry = otur(fy + f64::from(p.x - bas.x) * 0.5);
+								t.frx = otur(fx - f64::from(p.y - bas.y) * 0.5);
 								t.gecici = Some(xy_yaz(
 									&metin, t.frx, t.fry,
 								));
@@ -5953,7 +6017,7 @@ impl GridApp {
 					if !dugumler.is_empty() { out = Some(gorsel::yol_yaz(&metin, &dugumler, t.iclip)); }
 				}
 				if let Some(s) = t.surukleme.take() {
-					let p = p.unwrap_or(s.bas_pointer);
+					let p = kilitli(p.unwrap_or(s.bas_pointer), s.bas_pointer);
 					let yeni = match t.arac {
 						Arac::Tasi => {
 							let kx = if e.olcek_x > 1e-6 {
@@ -5971,6 +6035,7 @@ impl GridApp {
 							Some(gorsel::konum_kaydir(&s.bas_metin, (dx, dy), s.bas_pos_ass, false))
 						}
 						Arac::Olcek if t.olcek_eksen.take().is_some() => t.gecici.take(),
+						Arac::Olcek if t.gecici.is_some() => t.gecici.take(),
 						Arac::Olcek => {
 							let oran = t.oniz_olcek as f64;
 							let fx = (s.bas_fscx * oran).max(10.0);
@@ -6562,14 +6627,8 @@ impl GridApp {
 				v.son_tik = None;
 				ist.dur_istek = true;
 			}
-			Some(OynatKomutu::Tam) if !v.oynat => {
-				let (bas, uzun) = v.tam_oynatma_penceresi();
-				v.oynatmayi_baslat(ist, bas, uzun);
-			}
-			Some(OynatKomutu::Satir) if !v.oynat => {
-				let (d0, son) = (ist.oyn_d0, ist.oyn_son);
-				v.oynatmayi_baslat(ist, d0, son - d0);
-			}
+			Some(OynatKomutu::Tam) if !v.oynat => v.kaldigi_yerden_oynat(ist),
+			Some(OynatKomutu::Satir) => v.satiri_oynat(ist),
 			_ => {}
 		}
 		if alta {
@@ -6634,8 +6693,7 @@ impl GridApp {
 					.on_hover_text("Seçili satırın süresince oynat")
 					.clicked()
 				{
-					let (d0, son) = (ist.oyn_d0, ist.oyn_son);
-					v.oynatmayi_baslat(ist, d0, son - d0);
+					v.satiri_oynat(ist);
 				}
 			}
 			for (label, forward) in [("Önceki ana kare", false), ("Sonraki ana kare", true)]
@@ -6671,11 +6729,11 @@ impl GridApp {
 		}
 		// P7.1: aegisub player penceresi (aktif satır) — v-blok ÖNCESİNDEN
 		// hesap (self ödünç çakışması yok)
-		let (_oyn_bas, oyn_son, oyn_d0, oyn_rate, oyn_toplam) =
+		let (oyn_bas, oyn_son, oyn_rate, oyn_toplam) =
 			self.oynat_penceresi();
 		let satir_araligi = self.secili.and_then(|i| self.rows.get(i))
 			.and_then(|satir| Some((ass_ms(&satir.bas).ok()?, ass_ms(&satir.son).ok()?)));
-		let mut ist = VideoIstek { satir_araligi, oyn_son, oyn_d0, oyn_rate, oyn_toplam, ..Default::default() };
+		let mut ist = VideoIstek { satir_araligi, oyn_bas, oyn_son, oyn_rate, oyn_toplam, ..Default::default() };
 		let mut altyazi_ac = false;
 		let alta = !mobil && !compact;
 		if !alta {
@@ -8753,9 +8811,8 @@ impl GridApp {
 
 	/// P7.1: aegisub player mantığı — "aktif satırı oynat": pencere =
 	/// seçili satırın (baş, son) ms'i; seçili yoksa tüm ses süresi.
-	/// Başlangıç = geçerli karenin ms'i, pencereye kırpılır.
-	/// Dönüş: (baş_ms, son_ms, d0_ms, rate, toplam_örnek)
-	fn oynat_penceresi(&self) -> (i64, i64, i64, i64, i64) {
+	/// Dönüş: (baş_ms, son_ms, rate, toplam_örnek)
+	fn oynat_penceresi(&self) -> (i64, i64, i64, i64) {
 		let rate = self.audio.as_ref().map(|a| a.rate as i64).unwrap_or(0);
 		let toplam = self.audio.as_ref().map(|a| a.toplam).unwrap_or(0);
 		let (bas, son) = self
@@ -8764,12 +8821,7 @@ impl GridApp {
 			.map(|r| (ass_ms(&r.bas).unwrap_or(0), ass_ms(&r.son).unwrap_or(0)))
 			.filter(|(b, s)| s > b)
 			.unwrap_or((0, if rate > 0 { toplam * 1000 / rate } else { 0 }));
-		let mevcut = self
-			.video
-			.as_ref()
-			.map(|v| i64::from(v.kare_zamani(v.frame)))
-			.unwrap_or(0);
-		(bas, son, mevcut.clamp(bas, son), rate, toplam)
+		(bas, son, rate, toplam)
 	}
 
 	/// Menü çubuğu: komutlar `komutlar::KOMUTLAR` tablosundan gelir, yalnız
