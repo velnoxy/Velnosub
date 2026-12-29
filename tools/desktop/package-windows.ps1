@@ -17,7 +17,7 @@ $Output = (New-Item -ItemType Directory -Path $OutputDir -Force).FullName
 $Payload = Join-Path ([System.IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
 $Installer = Join-Path $PSScriptRoot 'velnosub.iss'
 $Objdump = Join-Path $Runtime 'objdump.exe'
-$Version = '0.1.1'
+$Version = '0.2.0'
 New-Item -ItemType Directory -Path $Payload | Out-Null
 
 try {

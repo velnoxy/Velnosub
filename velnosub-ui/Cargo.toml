@@ -1,6 +1,6 @@
 [package]
 name = "velnosub-ui"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 
 # P4.8 dilim 2: cdylib — Android NativeActivity'nin .so yüklediği grafik
