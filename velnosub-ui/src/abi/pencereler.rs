@@ -214,6 +214,11 @@ pub(super) struct EkDurum {
 	pub masaustu: bool,
 	/// Ses panelinin sürüklenerek verilen yüksekliği.
 	pub ses_yuk: Option<f32>,
+	/// Masaüstü video bölmesinde görüntünün yanında, üstünde, altında kalan yer.
+	pub video_pay: [f32; 3],
+	pub video_bolme: egui::Vec2,
+	/// Üst alanın yüksekliğini belirleyen son durum: ölçek, istenen yükseklik, tavan.
+	pub video_yerlesim: Option<(u16, i32, i32)>,
 	/// Ses panelindeki karaoke şeridi ve okunduğu satırın durumu.
 	pub karaoke_acik: bool,
 	pub karaoke: Option<KaraokeDialog>,
@@ -491,7 +496,7 @@ impl GridApp {
 		self.ek.ana_kare_yolu.clear();
 		self.ek.video_fare = None;
 		let sira = ayarlar::sayi("Video/Default Zoom");
-		// Ayar varsayılandaysa pencereye sığdır; Aegisub'da pano videoya göre büyür, bizde sabittir.
+		// Ayar varsayılandaysa pencereye sığdır; seçilen yüzdede pano Aegisub gibi videoya göre boyutlanır.
 		if sira != 7 {
 			if let Some(video) = self.video.as_mut() { video.olcek_yuzdesi = Some(((sira + 1) as f32 * 12.5).round().clamp(13.0, 300.0) as u16); }
 		}

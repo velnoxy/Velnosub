@@ -2287,6 +2287,9 @@ enum Duzen {
 	Masaustu,
 }
 
+/// Video bölmesi ile sağ yan arasındaki boşluk.
+const BOLME_ARASI: f32 = 4.0;
+
 /// Menüden ya da kısayoldan gelen oynatma komutu; `video_denetimleri` işler.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum OynatKomutu {
@@ -6751,9 +6754,12 @@ impl GridApp {
 				(ui.clip_rect().height() * 0.24).min(available_height).max(1.0)
 			} else {
 				// Masaüstünde arama çubuğu + denetim satırı + bilgi satırı karenin altında.
-				(available_height - if alta { 100.0 } else { 28.0 }).max(72.0)
+				(available_height - if alta { self.ek.video_pay[2].max(100.0) } else { 28.0 }).max(72.0)
 			};
 			let panel = [ui.available_width().min(ui.clip_rect().width()).max(1.0), height_limit];
+			// Dikey araç şeridi de paya girer; ayrı pencerenin boyu bölmeyi etkilemez.
+			let bolme = self.ek.video_bolme;
+			let bolme_payi = (alta && !self.ek.ayrik_video).then(|| [bolme.x - panel[0], bolme.y - available_height]);
 			let size = layout::video_frame_size(
 				[ratio.map_or(width as f32, |ratio| height as f32 * ratio), height as f32], panel, if compact { None } else { zoom }, ui.ctx().pixels_per_point(),
 			);
@@ -6797,6 +6803,7 @@ impl GridApp {
 				},
 				..Default::default()
 			};
+			if let Some([yan, ust]) = bolme_payi { self.ek.video_pay = [yan + 1.0, ust + 1.0, self.ek.video_pay[2].max(100.0)]; }
 			let mut kaydirma = egui::ScrollArea::both();
 			if std::mem::take(&mut self.ek.video_ortala) {
 				kaydirma = kaydirma.scroll_offset(egui::vec2((size[0] - panel[0]).max(0.0), (size[1] - panel[1]).max(0.0)) * 0.5);
@@ -6858,6 +6865,7 @@ impl GridApp {
 			}
 		}
 
+		let alt_bas = ui.cursor().min.y;
 		if alta {
 			self.video_denetimleri(ui, mobil, compact, true, &mut ist);
 		}
@@ -6868,6 +6876,8 @@ impl GridApp {
 			} else {
 				v.info.clone()
 			}).weak());
+			// Dar bölmede denetimler alt satıra kayar; bölme onlara da yer ayırır.
+			if alta && !self.ek.ayrik_video { self.ek.video_pay[2] = (ui.cursor().min.y - alt_bas + 2.0).max(100.0); }
 			// Masaüstünde Dosya menüsünde.
 			altyazi_ac = !self.ek.masaustu && v.altyazi_akisi > 0
 				&& ui.button(format!("Videodan altyazı aç… ({} akış)", v.altyazi_akisi)).clicked();
@@ -9375,6 +9385,7 @@ impl GridApp {
 		if let Some(kimlik) = komut { self.komutu_calistir(kimlik, &ui.ctx().clone()); }
 	}
 
+	/// `fluent`: Fluent çerçevesi; değilse klasik Aegisub.
 	fn masaustu_cerceve(&mut self, ui: &mut egui::Ui, fluent: bool) {
 		self.ek.masaustu = true;
 		// Keep the desktop's panel order at every width. The compact tabs
@@ -9444,10 +9455,22 @@ impl GridApp {
 		let default_workspace = (height * 0.55).min(max_workspace);
 		let ratio = self.video.as_ref().filter(|v| v.w > 0 && v.hgt > 0)
 			.map(|v| v.preview_ratio.unwrap_or(v.w as f32 / v.hgt as f32));
-		Panel::top("classic-workbench")
-			.resizable(true)
-			.default_size(default_workspace)
-			.size_range(0.0..=max_workspace)
+		// Yüzde seçiliyse bölme videonun boyunu izler; "Sığdır"da video bölmeye uyar.
+		let olcekli = self.video.as_ref()
+			.filter(|_| matches!(self.ek.gorunum, Gorunum::Tam | Gorunum::VideoAltyazi) && !self.ek.ayrik_video)
+			.and_then(|v| Some((v.olcek_yuzdesi?, v.w as f32, v.hgt as f32)))
+			.map(|(yuzde, gen, yuk)| {
+				let kare = layout::video_frame_size([ratio.map_or(gen, |oran| yuk * oran), yuk], [1.0; 2], Some(yuzde), ui.ctx().pixels_per_point());
+				let sesli = self.audio.is_some() && self.ek.gorunum == Gorunum::Tam && !fluent;
+				(yuzde, layout::videoya_gore(ui.available_width(), max_workspace, kare, [self.ek.video_pay[0] + BOLME_ARASI, self.ek.video_pay[1], self.ek.video_pay[2]], sesli))
+			});
+		// Yükseklik yalnız ölçek, video ya da pencere değişince verilir; arada ayraç elle taşınabilir.
+		let yerlesim = olcekli.map(|(yuzde, (_, yuk))| (yuzde, yuk.round() as i32, max_workspace.round() as i32));
+		let yeni_yuk = (yerlesim != self.ek.video_yerlesim).then(|| olcekli.map_or(default_workspace, |(_, (_, yuk))| yuk));
+		self.ek.video_yerlesim = yerlesim;
+		if yeni_yuk.is_some() { ui.ctx().request_repaint(); }
+		let calisma = Panel::top("classic-workbench").resizable(true).default_size(default_workspace);
+		match yeni_yuk { Some(yuk) => calisma.exact_size(yuk), None => calisma.size_range(0.0..=max_workspace) }
 			.frame(if fluent {
 				egui::Frame::NONE.fill(ui.visuals().panel_fill).inner_margin(egui::Margin::same(8))
 			} else {
@@ -9457,6 +9480,7 @@ impl GridApp {
 				// The grid and status keep their space when an editor panel scrolls.
 				let space = workbench.available_rect_before_wrap();
 				let mut b = layout::bolmeler_ust(space.width(), space.height(), ratio);
+				if let Some((_, (gen, _))) = olcekli { b.video_gen = gen; b.sag_gen = space.width() - gen; }
 				if matches!(self.ek.gorunum, Gorunum::SesAltyazi | Gorunum::Altyazi) {
 					b.video_gen = 0.0;
 					b.sag_gen = space.width();
@@ -9472,7 +9496,7 @@ impl GridApp {
 				let (rect, _) = workbench.allocate_exact_size(space.size(), egui::Sense::hover());
 				let divider = egui::pos2(rect.left() + b.video_gen, rect.top());
 				let right_size = (b.sag_gen - 4.0).max(0.0);
-				let video = egui::Rect::from_min_size(rect.min, egui::vec2((b.video_gen - 4.0).max(0.0), b.ust_yuk));
+				let video = egui::Rect::from_min_size(rect.min, egui::vec2((b.video_gen - BOLME_ARASI).max(0.0), b.ust_yuk));
 				let audio_height = if fluent { 0.0 } else { b.ses_yuk };
 				let audio = egui::Rect::from_min_size(divider, egui::vec2(right_size, audio_height));
 				let edit = egui::Rect::from_min_size(
@@ -9489,6 +9513,7 @@ impl GridApp {
 					let renk = if tut.hovered() || tut.dragged() { workbench.visuals().selection.bg_fill } else { workbench.visuals().widgets.noninteractive.bg_stroke.color };
 					workbench.painter().hline(cizgi.x_range(), audio.bottom(), egui::Stroke::new(1.0, renk));
 				}
+				self.ek.video_bolme = video.size();
 				self.classic_pane(workbench, "classic-video", video, |app, ui| {
 					if app.video.is_some() && app.ek.ayrik_video {
 						ui.label("Video ayrı pencerede.");

@@ -579,6 +579,57 @@ mod testler {
 		assert!(app.video.as_ref().unwrap().satir_uzun > 5000);
 	}
 
+	/// Yüzde seçilince bölme videoyu tam sarar; büyüyünce de küçülünce de.
+	#[test]
+	fn arayuz_video_olcegine_uyar() {
+		let _sira = belge_sirasi();
+		let mut app = uygulama(&["bir", "iki"]);
+		let ctx = egui::Context::default();
+		app.video_ac("?dummy:23.976:200:1920:1080:20:40:60:c");
+		let sinir = std::time::Instant::now();
+		while app.video.is_none() {
+			assert!(sinir.elapsed().as_secs() < 20, "{}", app.note);
+			ctx.run_ui(egui::RawInput::default(), |ui| app.video_yukleme_sonucu(ui.ctx())).textures_delta.clear();
+			std::thread::sleep(Duration::from_millis(5));
+		}
+		app.duzen = Duzen::Masaustu;
+		// Görüntü, göründüğü kırpma alanı ve ızgaranın üst kenarı.
+		let olc = |app: &mut GridApp, yuzde: Option<u16>| {
+			app.video.as_mut().unwrap().olcek_yuzdesi = yuzde;
+			let mut sonuc = None;
+			for _ in 0..8 {
+				let girdi = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1900.0, 1000.0))), ..Default::default() };
+				let mut cikti = ctx.run_ui(girdi, |ui| app.masaustu_cerceve(ui, false));
+				cikti.textures_delta.clear();
+				let doku = app.video.as_ref().unwrap().dok.id();
+				sonuc = cikti.shapes.iter().find_map(|s| match &s.shape {
+					egui::Shape::Rect(r) if r.brush.as_ref().is_some_and(|b| b.fill_texture_id == doku) => Some((r.rect, s.clip_rect)),
+					egui::Shape::Mesh(m) if m.texture_id == doku => Some((m.calc_bounds(), s.clip_rect)),
+					_ => None,
+				});
+			}
+			(sonuc.expect("görüntü çizilmedi"), app.ek.video_yerlesim)
+		};
+		let ((sigdir, _), _) = olc(&mut app, None);
+		let mut yukler = Vec::new();
+		for yuzde in [25, 50, 57, 50, 25] {
+			let ((kare, kirpma), yer) = olc(&mut app, Some(yuzde));
+			println!("BOL %{yuzde} {kare:?} {kirpma:?} {yer:?}");
+			assert!((kare.width() - 19.2 * f32::from(yuzde)).abs() < 1.0);
+			assert!(kirpma.expand(0.5).contains_rect(kare), "%{yuzde}: görüntü kırpılıyor {kare:?} {kirpma:?}");
+			if yuzde >= 50 { assert!(kirpma.width() - kare.width() < 12.0, "%{yuzde}: bölme videodan geniş {kirpma:?}"); }
+			yukler.push(yer.unwrap().1);
+		}
+		assert!(yukler[0] < yukler[1] && yukler[1] < yukler[2]);
+		assert_eq!((yukler[1], yukler[0]), (yukler[3], yukler[4]));
+		// Ekrana sığmayan ölçekte sağ yan ve ızgara kaybolmaz.
+		let ((_, kirpma), _) = olc(&mut app, Some(200));
+		assert!(kirpma.right() < 1540.0 && kirpma.bottom() < 900.0, "{kirpma:?}");
+		// "Sığdır" önceki yerleşime döner.
+		let ((yine, _), _) = olc(&mut app, None);
+		assert!((yine.width() - sigdir.width()).abs() < 1.0, "{sigdir:?} {yine:?}");
+	}
+
 	#[test]
 	fn videolu_araclar_gercek_karelerle_calisir() {
 		let _sira = belge_sirasi();

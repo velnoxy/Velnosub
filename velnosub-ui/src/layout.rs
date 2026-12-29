@@ -80,6 +80,17 @@ pub(crate) fn bolmeler_ust(
 	}
 }
 
+/// Yüzdeyle ölçeklenen videoda bölme görüntüye göre boyutlanır (Aegisub
+/// `VideoDisplay::UpdateSize`): (video bölmesi genişliği, üst alan yüksekliği).
+/// `pay`: görüntünün yanında, üstünde ve altında kalan denetimler. Sığmayan
+/// görüntü bölmenin içinde kaydırılır; düzen kutusu ve ızgara hep görünür.
+pub(crate) fn videoya_gore(gen: f32, en_cok_yuk: f32, kare: [f32; 2], pay: [f32; 3], sesli: bool) -> (f32, f32) {
+	let en_cok_gen = (gen - 380.0).max(gen * 0.52);
+	let en_az_gen = (gen * 0.4).min(400.0);
+	let en_az_yuk = if sesli { 330.0 } else { 220.0 };
+	((kare[0] + pay[0]).clamp(en_az_gen, en_cok_gen), (kare[1] + pay[1] + pay[2]).max(en_az_yuk).min(en_cok_yuk))
+}
+
 /// Size of the frame in UI points. A fixed percentage uses video pixels per screen pixel.
 pub(crate) fn video_frame_size(
 	video: [f32; 2], panel: [f32; 2], percentage: Option<u16>, pixels_per_point: f32,
