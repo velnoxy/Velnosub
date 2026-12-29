@@ -4288,7 +4288,7 @@ impl GridApp {
 				};
 				// Telefonda iki sütun yan yana sığmaz.
 				if dar {
-					egui::ScrollArea::vertical().max_height(boy).show(su, |s| s.vertical(sutunlar));
+					egui::ScrollArea::vertical().max_height(boy).min_scrolled_height(boy).show(su, |s| s.vertical(sutunlar));
 				} else {
 					su.horizontal(sutunlar);
 				}
@@ -9541,6 +9541,7 @@ impl eframe::App for GridApp {
 				let mut context = DOCUMENT_UI.lock().unwrap_or_else(|e| e.into_inner());
 				if context.is_none() {
 					*context = Some(ui.ctx().clone());
+					ui.ctx().add_plugin(klavye::YenidenBaslatma);
 					ui.ctx().on_end_pass("klavye", std::sync::Arc::new(|ui| crate::klavyeye_bildir(ui.ctx())));
 					unsafe { velnosub_abi_document_set_wake(Some(wake_document_ui)) };
 				}

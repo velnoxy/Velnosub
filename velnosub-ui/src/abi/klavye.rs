@@ -115,6 +115,20 @@ pub(crate) fn klavye_istensin(ctx: &egui::Context) -> bool {
 	ctx.memory(|bellek| bellek.focused()).and_then(|id| ctx.read_response(id)).is_some_and(|yanit| yanit.clicked())
 }
 
+/// egui her odak isteğinde (metne basılı tutarken her karede) klavyenin yeniden
+/// başlatılmasını ister; Android'de bu, klavyeyi kapatıp açmaktır ve ekranı zıplatır.
+/// Klavyeye alan değişikliğini `klavyeye_bildir` haber verdiği için istek silinir.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) struct YenidenBaslatma;
+
+impl egui::Plugin for YenidenBaslatma {
+	fn debug_name(&self) -> &'static str { "klavye yeniden başlatma" }
+
+	fn output_hook(&mut self, _ctx: &egui::Context, cikti: &mut egui::FullOutput) {
+		if let Some(ime) = &mut cikti.platform_output.ime { ime.should_interrupt_composition = false; }
+	}
+}
+
 /// Metni olay dışında da değişebilen kutu (etiket düğmesi, `\N`) kesin metnini bildirir.
 pub(super) fn metin_bildir(ctx: &egui::Context, id: Id, metin: &str) {
 	let kare = ctx.cumulative_pass_nr();
@@ -233,6 +247,20 @@ mod testler {
 		let disari = egui::pos2(390.0, 290.0);
 		kare(vec![egui::Event::PointerMoved(disari), dugme(disari, true)]);
 		assert!(!kare(vec![dugme(disari, false)]).1);
+	}
+
+	#[test]
+	fn odak_istegi_klavyeyi_yeniden_baslatmaz() {
+		let (ctx, mut metin) = (egui::Context::default(), String::new());
+		let mut kare = || {
+			let mut cikti = ctx.run_ui(egui::RawInput::default(), |ui| { ui.text_edit_singleline(&mut metin).request_focus(); });
+			cikti.textures_delta.clear();
+			cikti.platform_output.ime.map(|ime| ime.should_interrupt_composition)
+		};
+		kare();
+		assert_eq!(kare(), Some(true), "egui davranışı değişti; eklenti gerekmeyebilir");
+		ctx.add_plugin(YenidenBaslatma);
+		for _ in 0..3 { assert_eq!(kare(), Some(false)); }
 	}
 
 	#[test]
