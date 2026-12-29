@@ -220,3 +220,56 @@ impl GridApp {
 
 #[derive(Clone, Copy)]
 pub(super) enum PerspektifKip { Dis, Kilit, Izgara, Merkez(usize), Sonraki }
+
+extern "C" {
+	fn velnosub_abi_extradata_get(h: c_int, satir: c_int, ad: *const c_char, veri: *mut std::ffi::c_void,
+		al: unsafe extern "C" fn(*mut std::ffi::c_void, *const c_char)) -> c_int;
+	fn velnosub_abi_extradata_set(h: c_int, satir: c_int, ad: *const c_char, deger: *const c_char) -> c_int;
+}
+
+/// Aegisub ile aynı ek veri adı; iki düzenleyici birbirinin düzlemini okur.
+const DUZLEM_ADI: &CStr = c"_aegi_perspective_ambient_plane";
+
+fn duzlem_metni(duzlem: [Nokta; 4]) -> String {
+	duzlem.map(|(x, y)| format!("{x:.2};{y:.2}")).join("|")
+}
+
+fn duzlem_coz(metin: &str) -> Option<[Nokta; 4]> {
+	let koseler: Vec<Nokta> = metin.split('|').map_while(|kose| {
+		let (x, y) = kose.split_once(';')?;
+		let (x, y) = (x.parse::<f64>().ok()?, y.parse::<f64>().ok()?);
+		(x.is_finite() && y.is_finite()).then_some((x, y))
+	}).collect();
+	(metin.split('|').count() == 4).then(|| koseler.try_into().ok()).flatten()
+}
+
+/// Dosyada satıra kayıtlı dış düzlem.
+pub(super) fn duzlem_oku(h: c_int, satir: usize) -> Option<[Nokta; 4]> {
+	unsafe extern "C" fn al(veri: *mut std::ffi::c_void, metin: *const c_char) {
+		*veri.cast::<String>() = CStr::from_ptr(metin).to_string_lossy().into_owned();
+	}
+	let mut metin = String::new();
+	unsafe { velnosub_abi_extradata_get(h, satir as c_int, DUZLEM_ADI.as_ptr(), (&mut metin as *mut String).cast(), al) };
+	duzlem_coz(&metin)
+}
+
+pub(super) fn duzlem_yaz(h: c_int, satir: usize, duzlem: [Nokta; 4]) -> Result<(), String> {
+	let metin = CString::new(duzlem_metni(duzlem)).map_err(|hata| hata.to_string())?;
+	super::komutlar::abi(unsafe { velnosub_abi_extradata_set(h, satir as c_int, DUZLEM_ADI.as_ptr(), metin.as_ptr()) })
+}
+
+#[cfg(test)]
+mod duzlem_testleri {
+	use super::*;
+
+	#[test]
+	fn duzlem_aegisub_bicimiyle_gidip_gelir() {
+		let duzlem = [(10.0, 20.5), (300.25, 20.0), (310.0, 200.0), (-5.0, 210.0)];
+		let metin = duzlem_metni(duzlem);
+		assert_eq!(metin, "10.00;20.50|300.25;20.00|310.00;200.00|-5.00;210.00");
+		assert_eq!(duzlem_coz(&metin), Some(duzlem));
+		for bozuk in ["", "1;2|3;4|5;6", "1;2|3;4|5;6|7", "1;2|3;4|5;6|7;8|9;10"] {
+			assert_eq!(duzlem_coz(bozuk), None, "{bozuk}");
+		}
+	}
+}

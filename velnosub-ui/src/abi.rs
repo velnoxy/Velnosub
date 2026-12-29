@@ -114,6 +114,7 @@ mod cozucu;
 mod paneller;
 mod ses;
 mod perspektif;
+mod betikler;
 
 use gorsel::{TasiUc, VektorKip};
 use pencereler::{metin_duzenle, EkDurum, Gorunum};
@@ -1850,83 +1851,130 @@ struct ReadyVideo {
 	first_frame: egui::ColorImage,
 }
 
+/// Material 3 Expressive belirsiz kipte iki parçanın `(kuyruk, baş)` oranları.
+/// 1750 ms'lik döngü; süreler Compose `ProgressIndicator.kt` sabitleri.
+fn m3_belirsiz_parcalar(zaman: f32) -> [(f32, f32); 2] {
+	let ms = (zaman * 1000.0).rem_euclid(1750.0);
+	let oran = |gecikme: f32, sure: f32| m3_hizlanan(((ms - gecikme) / sure).clamp(0.0, 1.0));
+	[(oran(250.0, 1000.0), oran(0.0, 1000.0)), (oran(900.0, 850.0), oran(650.0, 850.0))]
+}
+
+/// Kesin kipte dalga yalnız %10 ile %95 arasında vardır.
+fn m3_dalga_var(oran: f32) -> bool {
+	oran > 0.10 && oran < 0.95
+}
+
+/// M3 "emphasized accelerate" eğrisi: cubic-bezier(0.3, 0, 0.8, 0.15).
+fn m3_hizlanan(t: f32) -> f32 {
+	m3_bezier(t, 0.3, 0.0, 0.8, 0.15)
+}
+
+/// M3 "standard" eğrisi: cubic-bezier(0.2, 0, 0, 1).
+fn m3_standart(t: f32) -> f32 {
+	m3_bezier(t, 0.2, 0.0, 0.0, 1.0)
+}
+
+fn m3_bezier(t: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
+	if t <= 0.0 || t >= 1.0 {
+		return t.clamp(0.0, 1.0);
+	}
+	let egri = |s: f32, a: f32, b: f32| 3.0 * (1.0 - s) * (1.0 - s) * s * a + 3.0 * (1.0 - s) * s * s * b + s * s * s;
+	let (mut alt, mut ust) = (0.0_f32, 1.0_f32);
+	for _ in 0..24 {
+		let orta = (alt + ust) * 0.5;
+		if egri(orta, x1, x2) < t { alt = orta } else { ust = orta }
+	}
+	egri((alt + ust) * 0.5, y1, y2)
+}
+
 /// Material 3 (expressive) dalgalı doğrusal ilerleme göstergesi.
-/// `ilerleme`: `Some(0..=1)` kesin ilerleme, `None` belirsiz (kayan parça).
-/// Etkin çubuk birincil renkte (`selection.bg_fill`) ve dalgalıdır; dalga
-/// başta ve sonda sönümlenir. İz, birincil rengin soluk halidir; ilerleme
-/// bitmeden sağ uçta durdurma noktası (stop indicator) durur.
+/// Ölçüler Compose material3 `LinearWavyProgressIndicator` değerleridir.
+/// `ilerleme`: `Some(0..=1)` kesin ilerleme, `None` belirsiz (iki kayan parça).
+/// M3'te iz "secondary container" rengindedir; egui'de o renk olmadığından
+/// birincil rengin soluk hali kullanılır.
 /// `zemin`: izi opak karıştırmak için üzerinde durduğu yüzey rengi.
 fn m3_dalgali_ilerleme(ui: &mut egui::Ui, genislik: f32, ilerleme: Option<f32>, zemin: egui::Color32) {
-	const YUKSEKLIK: f32 = 16.0;
+	const YUKSEKLIK: f32 = 10.0;
 	const KALINLIK: f32 = 4.0;
 	const GENLIK: f32 = 3.0;
-	const DALGA_BOYU: f32 = 40.0;
 	const BOSLUK: f32 = 4.0;
-	const HIZ: f32 = 28.0;
 
-	let (rect, _) = ui.allocate_exact_size(egui::vec2(genislik, YUKSEKLIK), egui::Sense::hover());
+	let (rect, yanit) = ui.allocate_exact_size(egui::vec2(genislik, YUKSEKLIK), egui::Sense::hover());
 	let painter = ui.painter_at(rect);
 	let renk = ui.visuals().selection.bg_fill;
 	let iz = zemin.lerp_to_gamma(renk, 0.30);
 	// animation_time == 0 (azaltılmış hareket): dalga kaymaz, parça kaymaz.
 	let hareket = ui.style().animation_time > 0.0;
-	let zaman = if hareket { ui.input(|input| input.time) as f32 } else { 0.0 };
+	let zaman = if hareket { ui.input(|input| input.time) } else { 0.0 };
 	let yaricap = KALINLIK / 2.0;
 	let sol = rect.left() + yaricap;
 	let sag = rect.right() - yaricap;
 	let orta = rect.center().y;
 	let x_of = |oran: f32| egui::lerp(sol..=sag, oran);
+	// Yuvarlak uçlar dahil, parçalar arasında görünen boşluk BOSLUK kadar.
+	let ara = KALINLIK + BOSLUK;
 
-	let (bas, son) = match ilerleme {
-		Some(oran) => (0.0, oran.clamp(0.0, 1.0)),
+	let cizgi = |x0: f32, x1: f32, genlik: f32, dalga_boyu: f32, boya: egui::Color32| {
+		if x1 - x0 < 0.5 {
+			painter.circle_filled(egui::pos2(x0, orta), yaricap, boya);
+			return;
+		}
+		// Saniyede bir dalga boyu; uzun süre açık kalsa da faz hassasiyeti düşmez.
+		let kayma = zaman.fract() as f32;
+		let adim = 1.0;
+		let sayi = if genlik > 0.0 { ((x1 - x0) / adim).ceil().max(1.0) as usize } else { 1 };
+		let noktalar = (0..=sayi).map(|i| {
+			let x = if i == sayi { x1 } else { x0 + i as f32 * adim };
+			let faz = ((x - sol) / dalga_boyu - kayma) * std::f32::consts::TAU;
+			egui::pos2(x, orta + faz.sin() * genlik)
+		}).collect::<Vec<_>>();
+		let (ilk, son) = (noktalar[0], noktalar[sayi]);
+		painter.add(egui::Shape::line(noktalar, egui::Stroke::new(KALINLIK, boya)));
+		painter.circle_filled(ilk, yaricap, boya);
+		painter.circle_filled(son, yaricap, boya);
+	};
+	let duz_iz = |x0: f32, x1: f32| {
+		if x1 >= x0 {
+			cizgi(x0, x1, 0.0, 40.0, iz);
+		}
+	};
+
+	match ilerleme {
+		Some(hedef) => {
+			// Değer 500 ms'de yumuşakça yetişir.
+			let oran = ui.ctx().animate_value_with_time(
+				yanit.id.with("deger"), hedef.clamp(0.0, 1.0), if hareket { 0.5 } else { 0.0 });
+			let var = m3_dalga_var(oran);
+			// Genlik açılırken "standard", sönerken "emphasized accelerate".
+			let egri: fn(f32) -> f32 = if var { m3_standart } else { |t| 1.0 - m3_hizlanan(1.0 - t) };
+			let genlik = GENLIK * ui.ctx().animate_bool_with_time_and_easing(
+				yanit.id.with("genlik"), var, if hareket { 0.5 } else { 0.0 }, egri);
+			if oran > 0.0 {
+				cizgi(x_of(0.0), x_of(oran), genlik, 40.0, renk);
+				duz_iz(x_of(oran) + ara, sag);
+			} else {
+				duz_iz(sol, sag);
+			}
+			// Durdurma noktası: ilerleme üstüne gelince küçülerek kaybolur.
+			let nokta = (sag - x_of(oran)).clamp(0.0, yaricap);
+			if nokta > 0.0 {
+				painter.circle_filled(egui::pos2(sag, orta), nokta, renk);
+			}
+		}
 		None => {
-			let ucu = (zaman / 1.55).fract() * 1.40 - 0.02;
-			((ucu - 0.38).clamp(0.0, 1.0), ucu.clamp(0.0, 1.0))
+			let mut iz_sagi = sag;
+			// İlk parça sağda, ikincisi onun solundan gelir.
+			for (kuyruk, bas) in m3_belirsiz_parcalar(zaman as f32) {
+				if bas - kuyruk <= 0.0 {
+					continue;
+				}
+				duz_iz(x_of(bas) + ara, iz_sagi);
+				cizgi(x_of(kuyruk), x_of(bas), GENLIK, 20.0, renk);
+				iz_sagi = x_of(kuyruk) - ara;
+			}
+			duz_iz(sol, iz_sagi);
 		}
-	};
-
-	let iz_ciz = |x0: f32, x1: f32| {
-		if x1 > x0 {
-			painter.line_segment([egui::pos2(x0, orta), egui::pos2(x1, orta)], egui::Stroke::new(KALINLIK, iz));
-			painter.circle_filled(egui::pos2(x0, orta), yaricap, iz);
-			painter.circle_filled(egui::pos2(x1, orta), yaricap, iz);
-		}
-	};
-	// Etkin parçanın solundaki iz (yalnız belirsiz kipte) ve sağındaki iz.
-	if bas > 0.0 {
-		iz_ciz(x_of(0.0), x_of(bas) - yaricap - BOSLUK);
 	}
-	let iz_baslangic = x_of(son) + yaricap + BOSLUK;
-	iz_ciz(iz_baslangic, x_of(1.0));
-	// Durdurma noktası: iz bitmeden sağ uçta.
-	if son < 0.98 && x_of(1.0) - iz_baslangic > 3.0 * KALINLIK {
-		painter.circle_filled(egui::pos2(x_of(1.0), orta), yaricap * 0.75, renk);
-	}
-
-	// Etkin dalgalı parça; kesin kipte %10'a kadar büyür, %95'ten sonra söner.
-	let genlik = GENLIK * match ilerleme {
-		Some(oran) => (oran / 0.10).clamp(0.0, 1.0) * ((1.0 - oran) / 0.05).clamp(0.0, 1.0),
-		None => 1.0,
-	};
-	let (x0, x1) = (x_of(bas), x_of(son));
-	if x1 - x0 < 1.0 {
-		if son > 0.0 || ilerleme.is_some() {
-			painter.circle_filled(egui::pos2(x0, orta), yaricap, renk);
-		}
-		return;
-	}
-	let adim = 1.5;
-	let nokta_sayisi = ((x1 - x0) / adim).ceil().max(1.0) as usize;
-	let noktalar = (0..=nokta_sayisi).map(|i| {
-		let x = (x0 + i as f32 * adim).min(x1);
-		let faz = (x - zaman * HIZ) / DALGA_BOYU * std::f32::consts::TAU;
-		egui::pos2(x, orta + faz.sin() * genlik)
-	}).collect::<Vec<_>>();
-	let uc_basi = noktalar[0];
-	let uc_sonu = noktalar[noktalar.len() - 1];
-	painter.add(egui::Shape::line(noktalar, egui::Stroke::new(KALINLIK, renk)));
-	painter.circle_filled(uc_basi, yaricap, renk);
-	painter.circle_filled(uc_sonu, yaricap, renk);
 }
 
 fn video_loading_dialog(ctx: &egui::Context, title: &str, cancellable: bool) -> bool {
@@ -4448,7 +4496,6 @@ impl GridApp {
 		self.source_rows = self.rows.iter().map(|row| (row.id, row.text.clone())).collect();
 		self.secili = None;
 		self.ek.son_aktif = None;
-		self.ek.duzlemler.clear();
 		self.ek.grid_surukle = None;
 		self.clear_grid_selection();
 		self.misspelling = None;
@@ -5233,6 +5280,14 @@ impl GridApp {
 			.unwrap_or(2)
 	}
 
+	/// Satır stilinin dönüş açısı; `scale` alanı "x,y,boşluk,açı" sırasındadır.
+	fn satir_acisi(&self, idx: usize) -> f64 {
+		self.rows.get(idx)
+			.and_then(|r| self.stiller.iter().find(|s| s.name.trim() == r.stil.trim()))
+			.and_then(|s| s.scale.split(',').nth(3)?.trim().parse().ok())
+			.unwrap_or(0.0)
+	}
+
 	/// Stilin etkin ScaleX/ScaleY yüzdesi (satır override'ı yokken taban).
 	fn satir_olcek(&self, idx: usize) -> (f64, f64) {
 		let Some(r) = self.rows.get(idx) else {
@@ -5322,8 +5377,9 @@ impl GridApp {
 		let hiza_stil = self.satir_hiza(sec);
 		let (stil_fscx, stil_fscy) = self.satir_olcek(sec);
 		let n = gen * yuk * 4;
-		let satir_id = self.rows.get(sec).map_or(-1, |satir| satir.id);
 		let mut sag_tik = None;
+		let kayitli_duzlem = self.handle.and_then(|h| perspektif::duzlem_oku(h, sec));
+		let mut yeni_duzlem = None;
 		let commit = {
 			let Some(t) = self.typeset.as_mut() else {
 				return;
@@ -5495,7 +5551,7 @@ impl GridApp {
 					});
 					match kurulan {
 						Some((quad, size, anchor, olcek, org)) => t.perspective = Some(PerspectiveEdit {
-							sekil: crate::perspective::Sekil::yeni(quad, self.ek.duzlemler.get(&satir_id).copied()),
+							sekil: crate::perspective::Sekil::yeni(quad, kayitli_duzlem),
 							org, size, anchor, olcek, text: metin.clone(), drag: None,
 						}),
 						None => t.hata = Some("Satırın perspektifi okunamadı".into()),
@@ -5511,7 +5567,7 @@ impl GridApp {
 						.filter(|&value| value > 0.0).unwrap_or(fallback);
 					let olcek = (scale("fscx", stil_fscx) / 100.0, scale("fscy", stil_fscy) / 100.0);
 					t.perspective = Some(PerspectiveEdit {
-						sekil: crate::perspective::Sekil::yeni(quad, self.ek.duzlemler.get(&satir_id).copied()),
+						sekil: crate::perspective::Sekil::yeni(quad, kayitli_duzlem),
 						org: org_ass.unwrap_or(anchor),
 						olcek,
 						size: (width / olcek.0, height / olcek.1),
@@ -5960,7 +6016,7 @@ impl GridApp {
 				}
 				if let Some(edit) = &mut t.perspective {
 					if edit.drag.take().is_some() {
-						if let Some(duzlem) = edit.duzlem() { self.ek.duzlemler.insert(satir_id, duzlem); }
+						yeni_duzlem = edit.duzlem();
 						if let Some(text) = t.gecici.take() {
 							edit.text = text.clone();
 							out = Some(text);
@@ -5975,7 +6031,7 @@ impl GridApp {
 			}
 			if let (Arac::Perspektif, true, Some(edit), Some(p)) = (t.arac, resp.double_clicked(), &mut t.perspective, p) {
 				if let Some(text) = edit.cift_tik(crate::visual_geom::ekran_to_ass(p.x, p.y, &e), &metin) {
-					if let Some(duzlem) = edit.duzlem() { self.ek.duzlemler.insert(satir_id, duzlem); }
+					yeni_duzlem = edit.duzlem();
 					edit.text = text.clone();
 					out = Some(text);
 				}
@@ -6361,9 +6417,23 @@ impl GridApp {
 			out
 		};
 		if let Some(yanit) = sag_tik { self.video_sag_tik(&yanit); }
+		let metin_degisti = commit.is_some();
 		if let Some(yeni) = commit {
 			self.typeset_yay(sec, yeni);
 		}
+		if let Some(duzlem) = yeni_duzlem { self.duzlemi_kaydet(sec, duzlem, metin_degisti); }
+	}
+
+	/// Dış düzlemi satırın ek verisine yazar; metinle birlikte değiştiyse aynı
+	/// geri alma adımına girer.
+	fn duzlemi_kaydet(&mut self, satir: usize, duzlem: [(f64, f64); 4], metin_degisti: bool) {
+		let Some(h) = self.handle else { return };
+		if perspektif::duzlem_oku(h, satir) == Some(duzlem) { return; }
+		if !metin_degisti {
+			self.son_an = None;
+			if !self.an_tut(None) { return; }
+		}
+		if let Err(hata) = perspektif::duzlem_yaz(h, satir, duzlem) { self.note = hata; }
 	}
 
 	/// Typeset sonucunu tek Commit olarak yaz; geri al/ileri anını tazele.
@@ -9809,6 +9879,21 @@ mod tests {
 
 	/// Gerçek bir bölümle süre ölçümü: VELNOSUB_OLCUM_VIDEO ve VELNOSUB_OLCUM_ASS gerekir.
 	#[test]
+	fn m3_belirsiz_zamanlamasi_resmi_degerlerde() {
+		let [bir, iki] = super::m3_belirsiz_parcalar(0.25);
+		assert!(bir.0 == 0.0 && bir.1 > 0.0 && iki == (0.0, 0.0), "{bir:?} {iki:?}");
+		let [bir, iki] = super::m3_belirsiz_parcalar(1.25);
+		assert!(bir == (1.0, 1.0) && iki.1 > iki.0 && iki.0 > 0.0, "{bir:?} {iki:?}");
+		assert_eq!(super::m3_belirsiz_parcalar(1.75), super::m3_belirsiz_parcalar(0.0));
+	}
+
+	#[test]
+	fn m3_dalga_yalniz_orta_aralikta() {
+		assert!(!super::m3_dalga_var(0.10) && super::m3_dalga_var(0.11));
+		assert!(super::m3_dalga_var(0.94) && !super::m3_dalga_var(0.95));
+	}
+
+	#[test]
 	#[ignore = "yerel video ister"]
 	fn olcum() {
 		let _sira = belge_sirasi();
@@ -9997,7 +10082,7 @@ mod tests {
 		kare(app, vec![tus(baslik, sag, true)]);
 		kare(app, vec![tus(baslik, sag, false)]);
 		let menu = kare(app, vec![]);
-		assert!(menu.iter().filter(|(metin, _)| metin == "Katman").count() >= 2, "sütun menüsü açılmalı");
+		assert!(menu.iter().any(|(metin, _)| metin == "Katman"), "sütun menüsü açılmalı; boş Katman sütunu başlıkta yoktur");
 
 		app.ek.hakkinda_acik = true;
 		kare(app, vec![]);

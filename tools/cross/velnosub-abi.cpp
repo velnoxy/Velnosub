@@ -4075,6 +4075,34 @@ int velnosub_abi_fold_set(int h, int satir, const char *deger) {
 	return -1;
 }
 
+// Satırın `key` adlı ek verisi; kayıt yoksa geri çağrı hiç çalışmaz.
+int velnosub_abi_extradata_get(int h, int satir, const char *key, void *data, MetinAl al) {
+	try {
+		auto const &file = g_ctx.at(h)->file;
+		if (satir < 0 || satir >= static_cast<int>(file.Events.size())) { set_err("satır bulunamadı"); return -1; }
+		auto const &olay = *std::next(file.Events.begin(), satir);
+		for (auto const& kayit : file.GetExtradata(olay.ExtradataIds.get()))
+			if (kayit.key == key) al(data, kayit.value.c_str());
+		return 0;
+	}
+	catch (std::exception const& e) { set_err(e.what()); }
+	return -1;
+}
+
+// Satırın ek verisini yazar; boş değer kaydı siler.
+int velnosub_abi_extradata_set(int h, int satir, const char *key, const char *deger) {
+	try {
+		auto &file = g_ctx.at(h)->file;
+		if (satir < 0 || satir >= static_cast<int>(file.Events.size())) { set_err("satır bulunamadı"); return -1; }
+		auto &olay = *std::next(file.Events.begin(), satir);
+		if (deger && *deger) file.SetExtradataValue(olay, key, deger);
+		else file.DeleteExtradataValue(olay, key);
+		return 0;
+	}
+	catch (std::exception const& e) { set_err(e.what()); }
+	return -1;
+}
+
 // Seçili ses aralığını PCM WAV olarak yaz.
 int velnosub_abi_audio_clip(int h, int64_t bas, int64_t adet, const char *path) {
 	std::shared_ptr<AudioWave> ses;

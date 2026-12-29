@@ -18,6 +18,8 @@ mod yol;
 mod video_metadata;
 mod spelling;
 mod presence;
+mod medusa;
+mod guncelleme;
 #[cfg(windows)]
 mod windows;
 
@@ -54,11 +56,14 @@ pub fn calistir(open: Option<String>, save: Option<String>) {
 	}
 	let viewport = ViewportBuilder::default().with_inner_size(size)
 		.with_min_inner_size(minimum).with_title("Velnosub").with_icon(simge());
-	let options = eframe::NativeOptions {
+	#[cfg_attr(not(windows), allow(unused_mut))]
+	let mut options = eframe::NativeOptions {
 		viewport,
 		centered: true,
 		..Default::default()
 	};
+	#[cfg(windows)]
+	medusa::dinle(&mut options);
 	kos(open, save, options);
 }
 

@@ -37,6 +37,7 @@ const fn y(eylem: Action, kimlik: &'static str, etiket: &'static str, menu: &'st
 }
 
 use super::perspektif::PerspektifKip;
+use super::betikler::{BetikPenceresi, KlipIslemi};
 use Kosul::{Her, Satir as S, Ses, Video as V};
 const YOK: Modifiers = Modifiers::NONE;
 const CT: Modifiers = Modifiers::COMMAND;
@@ -69,7 +70,7 @@ pub(crate) const KOMUTLAR: &[Komut] = &[
 	k("edit/line/paste/over", "Üzerine yapıştır…", "Düzenle", S, &[(CS, Key::V)], |a, c| a.pano_iste(c, Yapistir::Uzerine)),
 	y(Action::Find, "edit/find_replace", "Bul ve değiştir…", "Düzenle", Her, |a, _| a.ara_win = true),
 	k("subtitle/find", "Bul…", "Düzenle", Her, &[(CT, Key::F)], |a, _| a.ara_win = true),
-	k("subtitle/find/next", "Sonrakini bul", "Düzenle", Her, &[(YOK, Key::F3)], |a, _| a.ara_ileri()),
+	k("subtitle/find/next", "Sonrakini bul", "Düzenle", Her, &[], |a, _| a.ara_ileri()),
 	k("edit/clear", "Satır metnini temizle", "Düzenle", S, &[], |a, _| {
 		a.secilileri_duzenle("Metin temizlendi", |_, s| s.metin.clear());
 	}),
@@ -127,7 +128,7 @@ pub(crate) const KOMUTLAR: &[Komut] = &[
 	k("grid/move/up", "Yukarı taşı", "Altyazı|Taşı", S, &[(AL, Key::ArrowUp)], |a, _| a.satirlari_tasi(true)),
 	k("grid/move/down", "Aşağı taşı", "Altyazı|Taşı", S, &[(AL, Key::ArrowDown)], |a, _| a.satirlari_tasi(false)),
 	k("grid/fold/create", "Seçimden grup oluştur", "Altyazı|Gruplar", S, &[], |a, _| a.kat_olustur()),
-	k("grid/fold/toggle", "Grubu aç / kapat", "Altyazı|Gruplar", S, &[(YOK, Key::Enter)], |a, _| a.kat_ayarla(false, None)),
+	k("grid/fold/toggle", "Grubu aç / kapat", "Altyazı|Gruplar", S, &[], |a, _| a.kat_ayarla(false, None)),
 	k("grid/fold/open", "Grubu aç", "Altyazı|Gruplar", S, &[], |a, _| a.kat_ayarla(false, Some(false))),
 	k("grid/fold/close", "Grubu kapat", "Altyazı|Gruplar", S, &[], |a, _| a.kat_ayarla(false, Some(true))),
 	k("grid/fold/clear", "Grubu kaldır", "Altyazı|Gruplar", S, &[], |a, _| a.kat_kaldir(false)),
@@ -231,7 +232,7 @@ pub(crate) const KOMUTLAR: &[Komut] = &[
 	k("video/show_overscan", "Güvenli alan maskesi", "Video", Her, &[], |a, _| a.ayar_cevir("Video/Overscan Mask", "Güvenli alan maskesi")),
 	k("video/tool/cross", "Artı imleç (çift tık konumlar)", "Video|Görsel araçlar", V, &[], |a, _| a.arti_sec()),
 	k("video/tool/drag", "Taşı", "Video|Görsel araçlar", V, &[], |a, _| a.gorsel_arac(Arac::Tasi)),
-	k("video/tool/scale", "Ölçekle", "Video|Görsel araçlar", V, &[], |a, _| a.gorsel_arac(Arac::Olcek)),
+	k("video/tool/scale", "Ölçekle", "Video|Görsel araçlar", V, &[(YOK, Key::G)], |a, _| a.gorsel_arac(Arac::Olcek)),
 	k("video/tool/rotate/z", "Z ekseninde döndür", "Video|Görsel araçlar", V, &[], |a, _| a.gorsel_arac(Arac::ZDondur)),
 	k("video/tool/rotate/xy", "XY ekseninde döndür", "Video|Görsel araçlar", V, &[], |a, _| a.gorsel_arac(Arac::XY)),
 	k("video/tool/perspective", "Perspektif", "Video|Görsel araçlar", V, &[], |a, _| a.gorsel_arac(Arac::Perspektif)),
@@ -242,8 +243,8 @@ pub(crate) const KOMUTLAR: &[Komut] = &[
 	k("video/tool/perspective/orgmode/nofax", "\\fax'sız \\org", "Video|Perspektif kipi", V, &[], |a, _| a.perspektif_kipi(PerspektifKip::Merkez(1))),
 	k("video/tool/perspective/orgmode/keep", "\\org'u koru", "Video|Perspektif kipi", V, &[], |a, _| a.perspektif_kipi(PerspektifKip::Merkez(2))),
 	k("video/tool/perspective/orgmode/cycle", "Sonraki \\org kipi", "Video|Perspektif kipi", V, &[], |a, _| a.perspektif_kipi(PerspektifKip::Sonraki)),
-	k("video/tool/clip", "Dikdörtgen kırpma", "Video|Görsel araçlar", V, &[], |a, _| a.gorsel_arac(Arac::Clip)),
-	k("video/tool/vector_clip", "Vektör kırpma", "Video|Görsel araçlar", V, &[], |a, _| a.gorsel_arac(Arac::Vektor)),
+	k("video/tool/clip", "Dikdörtgen kırpma", "Video|Görsel araçlar", V, &[(YOK, Key::H)], |a, _| a.gorsel_arac(Arac::Clip)),
+	k("video/tool/vector_clip", "Vektör kırpma", "Video|Görsel araçlar", V, &[(YOK, Key::J)], |a, _| a.gorsel_arac(Arac::Vektor)),
 	k("video/tool/vclip/drag", "Noktaları sürükle", "Video|Vektör kırpma kipi", V, &[], |a, _| a.vektor_kipi_sec(VektorKip::Surukle)),
 	k("video/tool/vclip/line", "Çizgi ekle", "Video|Vektör kırpma kipi", V, &[], |a, _| a.vektor_kipi_sec(VektorKip::Cizgi)),
 	k("video/tool/vclip/bicubic", "Eğri ekle", "Video|Vektör kırpma kipi", V, &[], |a, _| a.vektor_kipi_sec(VektorKip::Egri)),
@@ -292,6 +293,8 @@ pub(crate) const KOMUTLAR: &[Komut] = &[
 		a.ses_gorunumu(if spektrum { SesMod::Dalga } else { SesMod::Spektrum });
 	}),
 	k("audio/opt/vertical_link", "Dikey yakınlaştırmayı ses düzeyine bağla", "Ses|Seçenekler", Her, &[], |a, _| a.ayar_cevir("Audio/Link", "Kaydırıcı bağı")),
+	k("app/toggle/global_hotkeys", "Genel kısayol kipi (sayı tuş takımı)", "Ses|Seçenekler", Her, &[],
+		|a, _| a.ayar_cevir("Audio/Medusa Timing Hotkeys", "Genel kısayol kipi")),
 	k("audio/opt/autocommit", "Değişikliği hemen işle", "Ses|Seçenekler", Her, &[], |a, _| a.ayar_cevir("Audio/Auto/Commit", "Değişikliği hemen işle")),
 	k("audio/opt/autonext", "İşleyince sonraki satıra geç", "Ses|Seçenekler", Her, &[], |a, _| a.ayar_cevir("Audio/Next Line on Commit", "İşleyince sonraki satıra geç")),
 	k("audio/opt/autoscroll", "Seçilen satıra kaydır", "Ses|Seçenekler", Her, &[], |a, _| a.ayar_cevir("Audio/Auto/Scroll", "Seçilen satıra kaydır")),
@@ -327,6 +330,16 @@ pub(crate) const KOMUTLAR: &[Komut] = &[
 	k("help/bugs", "Hata bildir (GitHub)", "Yardım", Her, &[], |_, c| {
 		c.open_url(egui::OpenUrl::new_tab("https://github.com/velnoxy/velnosub/issues"));
 	}),
+	k("help/update", "Güncellemeleri denetle", "Yardım", Her, &[], |a, c| a.guncelleme_denetle(c)),
+	k("script/border", "Kenarlık ekleyici…", "Otomasyon|Betikler", S, &[],
+		|a, _| a.ek.betik = Some(BetikPenceresi::Kenarlik(8))),
+	k("script/shake", "Satırları salla…", "Otomasyon|Betikler", S, &[],
+		|a, _| a.ek.betik = Some(BetikPenceresi::Salla(Default::default()))),
+	k("script/actor_style", "Aktörü stile eşle", "Otomasyon|Betikler", Her, &[], |a, _| a.oyuncuyu_stile_esle()),
+	k("script/clip_to_shape", "Klipten şekle", "Otomasyon|Betikler", S, &[(YOK, Key::F2)], |a, _| a.klip_islemi(KlipIslemi::Sekle)),
+	k("script/shape_to_clip", "Şekilden klibe", "Otomasyon|Betikler", S, &[(YOK, Key::F3)], |a, _| a.klip_islemi(KlipIslemi::Klibe)),
+	k("script/clip_frz", "Klipten \\frz", "Otomasyon|Betikler", S, &[(YOK, Key::F5)], |a, _| a.klip_islemi(KlipIslemi::Frz)),
+	k("script/clip_fax", "Klipten \\fax", "Otomasyon|Betikler", S, &[(YOK, Key::F6)], |a, _| a.klip_islemi(KlipIslemi::Fax)),
 	y(Action::Palette, "app/palette", "Komut paleti…", "Yardım", Her, |a, _| a.command_query = Some(String::new())),
 	k("app/hotkeys", "Klavye kısayolları…", "Yardım", Her, &[], |a, _| a.hotkeys_window = true),
 	k("app/log", "İşlem günlüğü", "Yardım", Her, &[], |a, _| a.ek.gunluk_acik = true),
@@ -339,6 +352,12 @@ const AYRACLAR: &[&str] = &[
 	"edit/line/duplicate", "subtitle/select/all", "tool/style/manager", "grid/line/prev", "video/details", "video/play",
 	"video/copy_coordinates", "audio/save/clip", "audio/commit", "audio/go_to", "app/toggle/toolbar", "app/options", "app/palette",
 ];
+
+/// Tek tuşlu kısayolu yalnız video üstünde geçerli olan komutlar; aynı harf
+/// başka yerde ses komutunundur.
+pub(crate) fn video_baglami(kimlik: &str) -> bool {
+	kimlik.starts_with("video/tool/")
+}
 
 /// Tuş basılı tutulunca yinelenen komutlar.
 pub(crate) fn tekrarlanir(kimlik: &str) -> bool {
@@ -525,7 +544,8 @@ impl GridApp {
 	pub(super) fn kisayollari_isle(&mut self, ui: &egui::Ui) {
 		let ctx = ui.ctx().clone();
 		// Modal pencere açıkken arkadaki belge kısayolla değişmesin.
-		if ctx.memory(|bellek| bellek.top_modal_layer().is_some()) { return; }
+		if ctx.memory(|bellek| bellek.top_modal_layer().is_some()) { crate::medusa::al(); return; }
+		self.tus_takimi_isle(&ctx);
 		let odak = ctx.memory(|bellek| bellek.focused());
 		// Düzenleme kutusunda Enter: sonraki satıra geç (Aegisub `SubtitleEditBox`).
 		if self.ek.masaustu && odak.is_some() && odak == self.secili.map(metin_kimligi)
@@ -547,6 +567,13 @@ impl GridApp {
 			if basildi(Key::Space) { self.ses_cal(Cal::Secim); return; }
 		}
 		let sesli = self.audio.is_some();
+		let videoda = self.video.is_some() && self.ek.video_fare.is_some();
+		// `<` egui'de tuş değildir, yalnız yazı olayı gelir (Aegisub `video/play/line`).
+		if !metinde && ui.input(|girdi| girdi.events.iter().any(|olay| matches!(olay, egui::Event::Text(metin) if metin == "<"))) {
+			if let Some(komut) = komut_bul("video/play/line").filter(|komut| self.kosul_uygun(komut.kosul)) {
+				self.komut_calistir(komut, &ctx);
+			}
+		}
 		let eylem = self.hotkeys.eslesen(ui, |eylem, degistirici, tus| {
 			let yalin = !degistirici.command && !degistirici.alt;
 			let komut = match eylem {
@@ -557,6 +584,8 @@ impl GridApp {
 			let ses_tusu = komut.is_some_and(|komut| komut.kosul == Kosul::Ses || komut.kimlik.starts_with("time/lead/")
 				|| (komut.kimlik.starts_with("grid/line/") && matches!(tus, Key::Z | Key::X)));
 			if yalin && ses_tusu && !sesli { return false; }
+			// Aegisub "Video" bağlamı: araç harfleri yalnız fare videonun üstündeyken.
+			if yalin && komut.is_some_and(|komut| video_baglami(komut.kimlik)) && !videoda { return false; }
 			if !metinde { return true; }
 			let islev = matches!(tus, Key::F1 | Key::F2 | Key::F3 | Key::F4 | Key::F5 | Key::F6
 				| Key::F7 | Key::F8 | Key::F9 | Key::F10 | Key::F11 | Key::F12);
@@ -580,6 +609,35 @@ impl GridApp {
 			None => {}
 		}
 		self.pano_olaylari(&ctx, metinde);
+	}
+
+	/// Genel kısayol kipinde sayı tuş takımını komuta çevirir; Ctrl+* kipi değiştirir.
+	fn tus_takimi_isle(&mut self, ctx: &egui::Context) {
+		if ctx.input_mut(|girdi| girdi.modifiers.command) { crate::medusa::al(); return; }
+		for (tus, genisletilmis) in crate::medusa::al() {
+			if !ayarlar::acik("Audio/Medusa Timing Hotkeys") { continue; }
+			let Some(komut) = crate::medusa::komut(tus, genisletilmis).and_then(komut_bul) else { continue };
+			// Aynı basışın egui'deki rakamı ya da Enter'ı metne yazılmasın.
+			let rakam = (0x60..=0x69).contains(&tus).then(|| (tus - 0x60).to_string());
+			ctx.input_mut(|girdi| girdi.events.retain(|olay| match (olay, &rakam) {
+				(egui::Event::Text(metin), Some(rakam)) => metin != rakam,
+				(egui::Event::Key { key, pressed: true, .. }, Some(rakam)) => key.name() != rakam,
+				(egui::Event::Key { key, pressed: true, .. }, None) => *key != Key::Enter,
+				_ => true,
+			}));
+			if self.kosul_uygun(komut.kosul) { self.komut_calistir(komut, ctx); }
+		}
+	}
+
+	pub(super) fn guncelleme_denetle(&mut self, ctx: &egui::Context) {
+		#[cfg(target_os = "android")]
+		ctx.open_url(egui::OpenUrl::new_tab(crate::guncelleme::SAYFA));
+		#[cfg(not(target_os = "android"))]
+		{
+			let uyandir = ctx.clone();
+			self.ek.guncelleme_bekleyen = Some(crate::guncelleme::sor(move || uyandir.request_repaint()));
+			self.ek.guncelleme = Some("Denetleniyor…".into());
+		}
 	}
 
 	fn pano_olaylari(&mut self, ctx: &egui::Context, metinde: bool) {
@@ -1516,6 +1574,14 @@ impl GridApp {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn tus_takimi_komutlari_tabloda_var() {
+		let komutlar: Vec<_> = (0x0D..=0x69).filter_map(|tus| crate::medusa::komut(tus, true)).collect();
+		assert_eq!(komutlar.len(), 11);
+		for kimlik in komutlar { assert!(komut_bul(kimlik).is_some(), "{kimlik}"); }
+		assert_eq!(crate::medusa::komut(0x0D, false), None, "ana klavyedeki Enter kipe girmez");
+	}
 
 	#[test]
 	fn menu_adlari_ve_ayraclar_gecerli() {

@@ -1,6 +1,6 @@
 [package]
 name = "velnosub-ui"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 
 # P4.8 dilim 2: cdylib — Android NativeActivity'nin .so yüklediği grafik
@@ -39,6 +39,8 @@ winit = { version = "0.30.13", features = ["android-native-activity"] }
 version = "1.1"
 
 [target.'cfg(windows)'.dependencies]
+# Tuş takımını ayırmak için ileti kancası; eframe ile aynı sürüm.
+winit = { version = "0.30.13", default-features = false }
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Controls_Dialogs", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
 
 [build-dependencies]

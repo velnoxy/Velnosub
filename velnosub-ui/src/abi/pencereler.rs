@@ -28,7 +28,7 @@ extern "C" {
 
 pub(super) fn c_metin(metin: &str) -> Result<CString, String> { CString::new(metin).map_err(|hata| hata.to_string()) }
 
-fn bilgi_al(h: c_int, ad: &str) -> String {
+pub(super) fn bilgi_al(h: c_int, ad: &str) -> String {
 	let mut deger = String::new();
 	if let Ok(ad) = c_metin(ad) {
 		unsafe { velnosub_abi_info_get(h, ad.as_ptr(), (&mut deger as *mut String).cast(), metin_al) };
@@ -128,8 +128,6 @@ pub(super) struct EkDurum {
 	pub capa: Option<usize>,
 	/// Listede sürükleyerek seçim: basılan satır, son varılan satır, Ctrl ile mi.
 	pub grid_surukle: Option<(usize, usize, bool)>,
-	/// Perspektif aracında satırların (kimlikle) dış düzlemi.
-	pub duzlemler: std::collections::HashMap<c_int, [(f64, f64); 4]>,
 	pub gridi_kaydir: bool,
 	pub katlar: Vec<Kat>,
 	pub gorunur: Vec<usize>,
@@ -141,6 +139,10 @@ pub(super) struct EkDurum {
 	pub ayrinti_acik: bool,
 	pub gunluk_acik: bool,
 	pub hakkinda_acik: bool,
+	pub(super) betik: Option<super::betikler::BetikPenceresi>,
+	/// Güncelleme denetiminin gösterilen sonucu ve süren isteği.
+	pub guncelleme: Option<String>,
+	pub guncelleme_bekleyen: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
 	pub ayrik_video: bool,
 	pub video_fare: Option<(i32, i32)>,
 	pub zaman_yolu: String,
@@ -782,6 +784,7 @@ impl GridApp {
 		self.disa_aktar_penceresi(ctx);
 		self.bos_video_penceresi(ctx);
 		self.git_penceresi(ctx);
+		self.betik_penceresi(ctx);
 		self.oran_penceresi(ctx);
 		self.renk_penceresi(ctx);
 		self.font_penceresi(ctx);
@@ -1447,6 +1450,18 @@ impl GridApp {
 			if ui.button("Tümünü kopyala").clicked() { ctx.copy_text(self.ek.gunluk.join("\n")); }
 			ScrollArea::vertical().max_height(320.0).stick_to_bottom(true).show(ui, |ui| for satir in &self.ek.gunluk { ui.label(satir); });
 		});
+		if let Some(sonuc) = self.ek.guncelleme_bekleyen.as_ref().and_then(|al| al.try_recv().ok()) {
+			self.ek.guncelleme = Some(sonuc.unwrap_or_else(|hata| hata));
+			self.ek.guncelleme_bekleyen = None;
+		}
+		if let Some(sonuc) = self.ek.guncelleme.clone() {
+			let mut acik = true;
+			pencere(ctx, "Güncelleme", &mut acik).resizable(false).show(ctx, |ui| {
+				ui.label(sonuc);
+				ui.hyperlink_to("Sürümler sayfasını aç", crate::guncelleme::SAYFA);
+			});
+			if !acik { self.ek.guncelleme = None; }
+		}
 		pencere(ctx, "Hakkında", &mut self.ek.hakkinda_acik).resizable(false).show(ctx, |ui| {
 			let kimlik = egui::Id::unique("velnosub-logo");
 			let logo = ui.data(|veri| veri.get_temp::<egui::TextureHandle>(kimlik)).unwrap_or_else(|| {

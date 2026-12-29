@@ -13,7 +13,7 @@ const SHIFT_COMMAND: Modifiers = Modifiers { shift: true, ..Modifiers::COMMAND }
 pub(crate) const ACTIONS: &[(Action, &str, &str, &[(Modifiers, Key)])] = &[
 	(Action::Palette, "palette", "Komut paleti", &[(Modifiers::COMMAND, Key::K)]),
 	(Action::SaveAs, "save-as", "Farklı kaydet", &[(SHIFT_COMMAND, Key::S)]),
-	(Action::Save, "save", "Kaydet", &[(Modifiers::COMMAND, Key::S), (Modifiers::NONE, Key::F2)]),
+	(Action::Save, "save", "Kaydet", &[(Modifiers::COMMAND, Key::S)]),
 	(Action::Open, "open", "Altyazı aç", &[(Modifiers::COMMAND, Key::O)]),
 	(Action::New, "new", "Yeni altyazı", &[(Modifiers::COMMAND, Key::N)]),
 	(Action::Find, "find", "Ara ve değiştir", &[(Modifiers::COMMAND, Key::H)]),
@@ -118,7 +118,7 @@ impl Hotkeys {
 
 	pub fn set(&mut self, action: Action, shortcut: KeyboardShortcut) -> Result<(), &'static str> {
 		for (other, _, label, _) in tumu() {
-			if other != action && self.shortcuts(other).contains(&shortcut) {
+			if other != action && self.shortcuts(other).contains(&shortcut) && !ayri_baglam(action, other, shortcut.modifiers) {
 				return Err(label);
 			}
 		}
@@ -129,6 +129,12 @@ impl Hotkeys {
 	pub fn kaldir(&mut self, action: Action) { self.custom.insert(action, None); }
 
 	pub fn reset(&mut self) { self.custom.clear(); }
+}
+
+/// Yalın tuşta biri yalnız video üstünde çalışan iki komut çakışmaz.
+fn ayri_baglam(bir: Action, iki: Action, degistirici: Modifiers) -> bool {
+	let video = |eylem| matches!(eylem, Action::Komut(kimlik) if crate::abi::komutlar::video_baglami(kimlik));
+	!degistirici.command && !degistirici.alt && video(bir) != video(iki)
 }
 
 #[cfg(test)]
@@ -159,7 +165,11 @@ mod tests {
 			assert!(kimlikler.insert(id), "yinelenen kimlik: {id}");
 			for (mods, key) in keys {
 				let anahtar = (mods.shift, mods.alt, mods.command, key.name());
-				if let Some(onceki) = tuslar.insert(anahtar, id) { panic!("{onceki} ve {id} aynı tuşta"); }
+				// Video araç harfi, aynı harfli bir ses komutuyla birlikte durabilir.
+				if let Some(onceki) = tuslar.insert(anahtar, id) {
+					let video = |kimlik: &str| crate::abi::komutlar::video_baglami(kimlik);
+					assert!(mods.is_none() && video(onceki) != video(id), "{onceki} ve {id} aynı tuşta");
+				}
 			}
 		}
 	}

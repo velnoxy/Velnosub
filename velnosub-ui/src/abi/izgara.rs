@@ -54,6 +54,30 @@ fn acik_sutunlar() -> [bool; SUTUN] {
 	acik
 }
 
+/// Aegisub gibi: her sütunun genişliğini belirleyen en uzun içerik. `None` olan
+/// sütun bütün satırlarda boştur ve gösterilmez; `#`, ok ve Metin burada yoktur.
+fn sutun_icerikleri(rows: &[Row]) -> [Option<String>; SUTUN] {
+	let mut en_uzun: [Option<String>; SUTUN] = Default::default();
+	let mut aday = |sira: usize, metin: &str| {
+		if !metin.is_empty() && en_uzun[sira].as_ref().is_none_or(|eski| eski.chars().count() < metin.chars().count()) {
+			en_uzun[sira] = Some(metin.to_owned());
+		}
+	};
+	for row in rows {
+		if row.katman != 0 { aday(2, &row.katman.to_string()); }
+		aday(3, &row.bas);
+		aday(4, &row.son);
+		aday(5, "99");
+		aday(6, &row.stil);
+		aday(7, &row.oyuncu);
+		aday(8, &row.etki);
+		for (kenar, sira) in row.kenarlar.into_iter().zip(9..) {
+			if kenar != 0 { aday(sira, &kenar.to_string()); }
+		}
+	}
+	en_uzun
+}
+
 /// Satırın hücrelerini çizer; `renkler` hücre başına yazı rengidir.
 fn hucreler(ui: &egui::Ui, alan: egui::Rect, metinler: [&str; SUTUN], renkler: [Color32; SUTUN], genislikler: &[f32; SUTUN]) {
 	let font = egui::TextStyle::Body.resolve(ui.style());
@@ -188,6 +212,17 @@ impl GridApp {
 		let mut acik = acik_sutunlar();
 		let mut genislikler = std::array::from_fn::<f32, SUTUN, _>(|i| if acik[i] { SUTUNLAR[i].1 } else { 0.0 });
 		if self.ek.katlar.is_empty() { genislikler[1] = 0.0; } // Grup yoksa ok sütunu yer tutmaz.
+		if !self.rows.is_empty() {
+			let font = egui::TextStyle::Body.resolve(ui.style());
+			let olc = |metin: &str| ui.painter().layout_no_wrap(metin.to_owned(), font.clone(), Color32::WHITE).size().x.ceil() + 12.0;
+			let numara = self.rows.len().to_string();
+			if acik[0] { genislikler[0] = olc(&numara).max(olc("#")); }
+			for (sira, icerik) in sutun_icerikleri(&self.rows).into_iter().enumerate().take(SUTUN - 1).skip(2) {
+				if !acik[sira] { continue; }
+				// Uzun stil ya da oyuncu adı Metin sütununu ekran dışına itmesin.
+				genislikler[sira] = icerik.map_or(0.0, |icerik| olc(&icerik).max(olc(SUTUNLAR[sira].0)).min(220.0));
+			}
+		}
 		let ok_alani = genislikler[0]..genislikler[0] + genislikler[1];
 		let min_width: f32 = genislikler.iter().sum();
 		let width = ui.available_width().max(min_width);
@@ -394,5 +429,24 @@ mod tests {
 		let mut cikis = ctx.run_ui(egui::RawInput { events: olaylar.to_vec(), ..Default::default() }, |ui| tuslar = tik_tuslari(ui));
 		cikis.textures_delta.clear();
 		assert!(tuslar.shift);
+	}
+}
+
+#[cfg(test)]
+mod sutun_testleri {
+	use super::*;
+
+	#[test]
+	fn bos_sutun_gizlenir_dolu_sutun_en_uzuna_gore() {
+		let satir = |oyuncu: &str, katman: i32| Row {
+			id: 0, bas: "0:00:01.00".into(), son: "0:00:02.00".into(), text: String::new(), stil: "Default".into(),
+			oyuncu: oyuncu.into(), etki: String::new(), yorum: false, katman, kenarlar: [0, 15, 0],
+		};
+		let icerik = sutun_icerikleri(&[satir("Ay", 0), satir("Bocchi", 0)]);
+		assert_eq!(icerik[2], None, "katman hep 0");
+		assert_eq!(icerik[7].as_deref(), Some("Bocchi"));
+		assert_eq!(icerik[8], None, "efekt boş");
+		assert_eq!((icerik[9].as_deref(), icerik[10].as_deref()), (None, Some("15")));
+		assert_eq!(sutun_icerikleri(&[satir("", 3)])[2].as_deref(), Some("3"));
 	}
 }
